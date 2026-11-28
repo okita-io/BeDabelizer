@@ -7,8 +7,16 @@ publish.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
+[lib]
+crate-type = ["lib", "cdylib"]
+
 [dependencies]
 bedabelizer-core.workspace = true
+serde_json = "1.0.154"
 
-[lints]
-workspace = true
+# The C boundary is the only unsafe code in the workspace. The engine stays forbid.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

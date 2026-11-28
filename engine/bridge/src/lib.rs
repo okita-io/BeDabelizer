@@ -1,7 +1,12 @@
 //! In-process FFI surface for the Flutter app.
 //!
-//! Milestone M9 replaces this placeholder with `flutter_rust_bridge`.
-//! The bridge stays in-process: no server, no ports, no network.
+//! The desktop UI calls `bd_call` with one JSON request and gets one JSON
+//! response. There is no server and no port.
+
+mod ffi;
+mod session;
+
+pub use session::{Session, call, call_session};
 
 /// Engine version exposed to the UI.
 #[must_use]

@@ -270,6 +270,7 @@ fn process_one(
         settings,
         saves.to_vec(),
         true,
+        None,
     ) {
         Ok(result) => {
             let wrote = result

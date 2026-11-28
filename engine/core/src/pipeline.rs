@@ -115,6 +115,7 @@ pub fn execute(
     settings: &Settings,
     plans: Vec<PlannedSave>,
     write: bool,
+    through: Option<usize>,
 ) -> Result<RunResult> {
     let alerted: std::collections::HashSet<String> = stack
         .alerts(registry, backends)
@@ -126,6 +127,9 @@ pub fn execute(
     let mut produced: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
     let mut saves = Vec::new();
     for (index, line) in stack.lines().iter().enumerate() {
+        if through.is_some_and(|stop| index > stop) {
+            break;
+        }
         if !line.enabled || alerted.contains(&line.id) {
             continue;
         }
@@ -133,6 +137,9 @@ pub fn execute(
             continue;
         };
         let spec = op.spec();
+        if !write && spec.id == "save" {
+            continue;
+        }
         let mut inputs = BTreeMap::new();
         for slot in &spec.inputs {
             if let Some(value) = stack.bound_value(

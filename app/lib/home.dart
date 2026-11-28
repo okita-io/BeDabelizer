@@ -1,0 +1,790 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:bedabelizer/engine.dart';
+import 'package:file_selector/file_selector.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// The working window: a stack, a preview, and a batch bar.
+class HomePage extends StatefulWidget {
+  const HomePage({required this.engine, super.key});
+
+  final Engine engine;
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  Map<String, dynamic> _state = {'lines': <dynamic>[], 'alerts': <dynamic>[]};
+  List<Map<String, dynamic>> _catalog = [];
+  Uint8List? _preview;
+  String? _previewLabel;
+  String? _banner;
+  String? _input;
+  String? _output;
+  bool _recursive = false;
+  bool _dryRun = false;
+  bool _busy = false;
+  double _stackFraction = 0.34;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  List<Map<String, dynamic>> get _lines => _maps(_state['lines']);
+
+  List<Map<String, dynamic>> get _alerts => _maps(_state['alerts']);
+
+  int? get _selection => (_state['selection'] as num?)?.toInt();
+
+  Future<void> _refresh() async {
+    final catalog = await _call({'op': 'catalog'});
+    if (catalog != null) {
+      setState(() => _catalog = _maps(catalog['catalog']));
+    }
+    await _call({'op': 'state'});
+    await _loadPreview();
+  }
+
+  Future<Map<String, dynamic>?> _call(Map<String, dynamic> request) async {
+    try {
+      final response = await widget.engine.call(request);
+      if (!mounted) {
+        return response;
+      }
+      if (response['ok'] != true) {
+        setState(() => _banner = response['message'] as String? ?? 'The engine call failed.');
+        return null;
+      }
+      setState(() {
+        _banner = null;
+        final state = response['state'];
+        if (state is Map<String, dynamic>) {
+          _state = state;
+        }
+      });
+      return response;
+    } catch (err) {
+      if (mounted) {
+        setState(() => _banner = err.toString());
+      }
+      return null;
+    }
+  }
+
+  Future<void> _loadPreview() async {
+    final response = await _call({'op': 'preview'});
+    final preview = response?['preview'];
+    if (preview is! Map<String, dynamic>) {
+      if (mounted) {
+        setState(() {
+          _preview = null;
+          _previewLabel = null;
+        });
+      }
+      return;
+    }
+    final png = preview['png'];
+    if (png is! String || !mounted) {
+      return;
+    }
+    setState(() {
+      _preview = base64Decode(png);
+      _previewLabel =
+          '${preview['width']}×${preview['height']} from ${preview['source_width']}×${preview['source_height']}';
+    });
+  }
+
+  Future<void> _mutate(Map<String, dynamic> request) async {
+    setState(() => _busy = true);
+    final response = await _call(request);
+    if (response != null && _state['image'] != null) {
+      await _loadPreview();
+    }
+    if (mounted) {
+      setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _add() async {
+    final id = await showDialog<String>(
+      context: context,
+      builder: (context) => _CatalogDialog(catalog: _catalog),
+    );
+    if (id != null) {
+      await _mutate({'op': 'insert', 'fn': id});
+    }
+  }
+
+  Future<void> _edit(Map<String, dynamic> line) async {
+    final spec = _spec(line['fn'] as String? ?? '');
+    if (spec == null) {
+      return;
+    }
+    final params = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (context) => _OptionsDialog(
+        spec: spec,
+        params: Map<String, dynamic>.from(line['params'] as Map? ?? {}),
+      ),
+    );
+    if (params != null) {
+      await _mutate({'op': 'params', 'id': line['id'], 'params': params});
+    }
+  }
+
+  Future<void> _openImagePath(String path) async {
+    if (!File(path).existsSync()) {
+      return;
+    }
+    setState(() => _busy = true);
+    final response = await _call({'op': 'open_image', 'path': path});
+    _applyPreview(response?['preview']);
+    if (mounted) {
+      setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openImage() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: 'images',
+          extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'tga'],
+        ),
+      ],
+    );
+    if (file == null) {
+      return;
+    }
+    setState(() => _busy = true);
+    final response = await _call({'op': 'open_image', 'path': file.path});
+    _applyPreview(response?['preview']);
+    if (mounted) {
+      setState(() => _busy = false);
+    }
+  }
+
+  void _applyPreview(Object? preview) {
+    if (preview is! Map<String, dynamic>) {
+      return;
+    }
+    final png = preview['png'];
+    if (png is! String || !mounted) {
+      return;
+    }
+    setState(() {
+      _preview = base64Decode(png);
+      _previewLabel =
+          '${preview['width']}×${preview['height']} from ${preview['source_width']}×${preview['source_height']}';
+    });
+  }
+
+  Future<void> _openStack() async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'stack', extensions: ['bdstack', 'json']),
+      ],
+    );
+    if (file == null) {
+      return;
+    }
+    await _mutate({'op': 'load', 'path': file.path});
+  }
+
+  Future<void> _saveStack() async {
+    final location = await getSaveLocation(
+      suggestedName: 'stack.bdstack',
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'stack', extensions: ['bdstack']),
+      ],
+    );
+    if (location == null) {
+      return;
+    }
+    await _call({'op': 'save', 'path': location.path});
+  }
+
+  Future<void> _pickFolder(bool input) async {
+    final path = await getDirectoryPath();
+    if (path == null || !mounted) {
+      return;
+    }
+    setState(() {
+      if (input) {
+        _input = path;
+      } else {
+        _output = path;
+      }
+    });
+  }
+
+  Future<void> _run() async {
+    final block = _runBlock();
+    if (block != null || _input == null || _output == null) {
+      return;
+    }
+    setState(() => _busy = true);
+    final response = await _call({
+      'op': 'batch',
+      'input': _input,
+      'output': _output,
+      'recursive': _recursive,
+      'dry_run': _dryRun,
+    });
+    if (mounted) {
+      setState(() => _busy = false);
+    }
+    final report = response?['report'];
+    if (report is String && mounted) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Batch report'),
+          content: SingleChildScrollView(child: Text(report)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+          ],
+        ),
+      );
+    }
+  }
+
+  String? _runBlock() {
+    if (_alerts.isNotEmpty) {
+      return 'Fix the alerts before running.';
+    }
+    if (_input == null) {
+      return 'Choose an input folder.';
+    }
+    if (_output == null) {
+      return 'Choose an output folder.';
+    }
+    final hasSave = _lines.any((line) => line['fn'] == 'save' && line['enabled'] != false);
+    if (!hasSave) {
+      return 'Add a Save line.';
+    }
+    return null;
+  }
+
+  Map<String, dynamic>? _spec(String id) {
+    for (final spec in _catalog) {
+      if (spec['id'] == id) {
+        return spec;
+      }
+    }
+    return null;
+  }
+
+  String _name(String id) => _spec(id)?['name'] as String? ?? id;
+
+  @override
+  Widget build(BuildContext context) {
+    final block = _runBlock();
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('BeDabelizer'),
+        actions: [
+          TextButton(onPressed: _busy ? null : _openImage, child: const Text('Open image')),
+          TextButton(onPressed: _busy ? null : _openStack, child: const Text('Open stack')),
+          TextButton(onPressed: _busy ? null : _saveStack, child: const Text('Save stack')),
+          TextButton(onPressed: _busy ? null : () => _mutate({'op': 'new'}), child: const Text('New')),
+          IconButton(
+            tooltip: 'Undo',
+            onPressed: _busy ? null : () => _mutate({'op': 'undo'}),
+            icon: const Icon(Icons.undo),
+          ),
+          IconButton(
+            tooltip: 'Redo',
+            onPressed: _busy ? null : () => _mutate({'op': 'redo'}),
+            icon: const Icon(Icons.redo),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (_banner != null)
+            MaterialBanner(
+              content: Text(_banner!),
+              actions: [
+                TextButton(onPressed: () => setState(() => _banner = null), child: const Text('Dismiss')),
+              ],
+            ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final stackWidth = (constraints.maxWidth * _stackFraction).clamp(240.0, constraints.maxWidth - 280);
+                return Row(
+                  children: [
+                    SizedBox(key: const Key('stack-pane'), width: stackWidth, child: _stackPane()),
+                    MouseRegion(
+                      cursor: SystemMouseCursors.resizeColumn,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragUpdate: (details) {
+                          setState(() {
+                            _stackFraction = ((_stackFraction * constraints.maxWidth) + details.delta.dx) /
+                                constraints.maxWidth;
+                            _stackFraction = _stackFraction.clamp(0.18, 0.6);
+                          });
+                        },
+                        child: const SizedBox(width: 8, child: VerticalDivider(width: 8)),
+                      ),
+                    ),
+                    Expanded(key: const Key('preview-pane'), child: _previewPane()),
+                  ],
+                );
+              },
+            ),
+          ),
+          const Divider(height: 1),
+          _batchBar(block),
+        ],
+      ),
+    );
+  }
+
+  Widget _stackPane() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+          child: Row(
+            children: [
+              const Text('Stack'),
+              const Spacer(),
+              IconButton(
+                key: const Key('add-operation'),
+                tooltip: 'Add operation',
+                onPressed: _busy ? null : _add,
+                icon: const Icon(Icons.add),
+              ),
+              IconButton(
+                key: const Key('remove-operation'),
+                tooltip: 'Remove selected',
+                onPressed: _busy ? null : () => _mutate({'op': 'remove'}),
+                icon: const Icon(Icons.remove),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _lines.isEmpty
+              ? const Center(child: Text('Add an operation to start.'))
+              : ListView.builder(
+                  itemCount: _lines.length,
+                  itemBuilder: (context, index) => _lineTile(index),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _lineTile(int index) {
+    final line = _lines[index];
+    final id = line['id'] as String? ?? '';
+    final fn = line['fn'] as String? ?? '';
+    final enabled = line['enabled'] != false;
+    final alert = _alerts.where((item) => item['line_id'] == id).map((item) => item['message']).join('\n');
+    final selected = _selection == index;
+    return Material(
+      color: selected ? Theme.of(context).colorScheme.secondaryContainer : null,
+      child: InkWell(
+        onTap: () => _mutate({'op': 'select', 'index': index}),
+        onLongPress: () => _edit(line),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Checkbox(
+                    value: enabled,
+                    onChanged: (value) => _mutate({'op': 'enable', 'id': id, 'enabled': value ?? false}),
+                  ),
+                  Expanded(child: Text(_name(fn))),
+                  IconButton(
+                    tooltip: 'Options',
+                    onPressed: () => _edit(line),
+                    icon: const Icon(Icons.tune),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 12, right: 12, bottom: 4),
+                child: Text(alert.isEmpty ? _summary(line) : alert),
+              ),
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Move up',
+                    onPressed: index == 0 ? null : () => _mutate({'op': 'move', 'from': index, 'to': index - 1}),
+                    icon: const Icon(Icons.arrow_upward),
+                  ),
+                  IconButton(
+                    tooltip: 'Move down',
+                    onPressed: index == _lines.length - 1
+                        ? null
+                        : () => _mutate({'op': 'move', 'from': index, 'to': index + 1}),
+                    icon: const Icon(Icons.arrow_downward),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _summary(Map<String, dynamic> line) {
+    final params = line['params'];
+    if (params is! Map || params.isEmpty) {
+      return line['fn'] as String? ?? '';
+    }
+    return params.entries.map((entry) => '${entry.key} ${entry.value}').join(', ');
+  }
+
+  Widget _previewPane() {
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Column(
+        children: [
+          _PathField(
+            label: 'Image path',
+            onChanged: (value) => _openImagePath(value),
+          ),
+          if (_preview == null)
+            const Expanded(child: Center(child: Text('Open an image to preview the selected line.')))
+          else ...[
+            if (_previewLabel != null)
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Text(_previewLabel!),
+              ),
+            Expanded(
+              child: InteractiveViewer(
+                minScale: 0.2,
+                maxScale: 16,
+                child: Center(child: Image.memory(_preview!)),
+              ),
+            ),
+          ],
+          if (_busy) const LinearProgressIndicator(),
+        ],
+      ),
+    );
+  }
+
+  Widget _batchBar(String? block) {
+    return Padding(
+      padding: const EdgeInsets.all(8),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton(onPressed: () => _pickFolder(true), child: const Text('Input folder')),
+          _PathField(
+            label: 'Input path',
+            value: _input,
+            onChanged: (value) => setState(() => _input = value.isEmpty ? null : value),
+          ),
+          OutlinedButton(onPressed: () => _pickFolder(false), child: const Text('Output folder')),
+          _PathField(
+            label: 'Output path',
+            value: _output,
+            onChanged: (value) => setState(() => _output = value.isEmpty ? null : value),
+          ),
+          FilterChip(
+            label: const Text('Subfolders'),
+            selected: _recursive,
+            onSelected: (value) => setState(() => _recursive = value),
+          ),
+          FilterChip(
+            label: const Text('Dry run'),
+            selected: _dryRun,
+            onSelected: (value) => setState(() => _dryRun = value),
+          ),
+          FilledButton(
+            key: const Key('run-batch'),
+            onPressed: block == null && !_busy ? _run : null,
+            child: Text(_dryRun ? 'Dry run' : 'Run'),
+          ),
+          if (block != null) Text(block),
+        ],
+      ),
+    );
+  }
+}
+
+class _PathField extends StatefulWidget {
+  const _PathField({required this.label, this.value, this.onChanged});
+
+  final String label;
+  final String? value;
+  final ValueChanged<String>? onChanged;
+
+  @override
+  State<_PathField> createState() => _PathFieldState();
+}
+
+class _PathFieldState extends State<_PathField> {
+  late final TextEditingController _controller = TextEditingController(text: widget.value ?? '');
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(() {
+      widget.onChanged?.call(_controller.text.trim());
+    });
+  }
+
+  @override
+  void didUpdateWidget(_PathField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value != null && widget.value != _controller.text) {
+      _controller.text = widget.value!;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 280,
+      child: TextField(
+        controller: _controller,
+        decoration: InputDecoration(labelText: widget.label, isDense: true),
+      ),
+    );
+  }
+}
+
+List<Map<String, dynamic>> _maps(Object? value) {
+  if (value is! List) {
+    return [];
+  }
+  return value.whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
+}
+
+class _CatalogDialog extends StatefulWidget {
+  const _CatalogDialog({required this.catalog});
+
+  final List<Map<String, dynamic>> catalog;
+
+  @override
+  State<_CatalogDialog> createState() => _CatalogDialogState();
+}
+
+class _CatalogDialogState extends State<_CatalogDialog> {
+  String _query = '';
+  late final TextEditingController _search = TextEditingController()
+    ..addListener(() {
+      if (_search.text != _query) {
+        setState(() => _query = _search.text);
+      }
+    });
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _query.toLowerCase();
+    final matches = widget.catalog.where((spec) {
+      final id = (spec['id'] as String? ?? '').toLowerCase();
+      final name = (spec['name'] as String? ?? '').toLowerCase();
+      return query.isEmpty || id.contains(query) || name.contains(query);
+    }).toList();
+    return AlertDialog(
+      title: const Text('Add operation'),
+      content: SizedBox(
+        width: 420,
+        height: 420,
+        child: Column(
+          children: [
+            TextField(
+              key: const Key('catalog-search'),
+              controller: _search,
+              decoration: const InputDecoration(labelText: 'Search'),
+            ),
+            Expanded(
+              child: ListView(
+                children: [
+                  for (final spec in matches)
+                    ListTile(
+                      title: Text(spec['name'] as String? ?? ''),
+                      subtitle: Text('${spec['category']} · ${spec['id']}'),
+                      onTap: () => Navigator.pop(context, spec['id'] as String),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OptionsDialog extends StatefulWidget {
+  const _OptionsDialog({required this.spec, required this.params});
+
+  final Map<String, dynamic> spec;
+  final Map<String, dynamic> params;
+
+  @override
+  State<_OptionsDialog> createState() => _OptionsDialogState();
+}
+
+class _OptionsDialogState extends State<_OptionsDialog> {
+  late Map<String, dynamic> _values;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _values = Map<String, dynamic>.from(widget.params);
+  }
+
+  List<Map<String, dynamic>> get _params => _maps(widget.spec['params']);
+
+  void _apply() {
+    final next = <String, dynamic>{};
+    for (final param in _params) {
+      final key = param['key'] as String;
+      final kind = param['kind'] as String? ?? 'string';
+      final value = _values[key];
+      if (kind == 'int') {
+        final parsed = int.tryParse('$value');
+        if (parsed == null) {
+          setState(() => _error = '${param['label']} must be an integer.');
+          return;
+        }
+        next[key] = parsed;
+      } else if (kind == 'float' || kind == 'percent' || kind == 'angle') {
+        final parsed = double.tryParse('$value');
+        if (parsed == null) {
+          setState(() => _error = '${param['label']} must be a number.');
+          return;
+        }
+        next[key] = parsed;
+      } else if (kind == 'rect' || kind == 'point' || kind == 'size' || kind == 'range') {
+        if (value is! List || value.any((item) => double.tryParse('$item') == null)) {
+          setState(() => _error = '${param['label']} needs numbers.');
+          return;
+        }
+        next[key] = value.map((item) => double.parse('$item')).toList();
+      } else {
+        next[key] = value;
+      }
+    }
+    Navigator.pop(context, next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.spec['name'] as String? ?? 'Options'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final param in _params) _editor(param),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: _apply, child: const Text('Apply')),
+      ],
+    );
+  }
+
+  Widget _editor(Map<String, dynamic> param) {
+    final key = param['key'] as String;
+    final label = param['label'] as String? ?? key;
+    final kind = param['kind'] as String? ?? 'string';
+    final value = _values[key];
+    if (kind == 'bool') {
+      return SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(label),
+        value: value == true,
+        onChanged: (next) => setState(() => _values[key] = next),
+      );
+    }
+    if (kind == 'enum') {
+      final choices = (param['choices'] as List?)?.map((item) => '$item').toList() ?? [];
+      return DropdownButtonFormField<String>(
+        initialValue: choices.contains('$value') ? '$value' : (choices.isEmpty ? null : choices.first),
+        decoration: InputDecoration(labelText: label),
+        items: [for (final choice in choices) DropdownMenuItem(value: choice, child: Text(choice))],
+        onChanged: (next) => setState(() => _values[key] = next),
+      );
+    }
+    if (kind == 'rect' || kind == 'point' || kind == 'size' || kind == 'range') {
+      final count = kind == 'rect' ? 4 : 2;
+      final numbers = value is List ? value : List.filled(count, 0);
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label),
+            Row(
+              children: [
+                for (var i = 0; i < count; i++)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: TextFormField(
+                        initialValue: '${numbers.length > i ? numbers[i] : 0}',
+                        decoration: InputDecoration(labelText: ['x', 'y', 'w', 'h'][i]),
+                        onChanged: (text) {
+                          final next = List<Object?>.from(numbers);
+                          while (next.length < count) {
+                            next.add(0);
+                          }
+                          next[i] = text;
+                          _values[key] = next;
+                        },
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+    return TextFormField(
+      initialValue: '$value',
+      decoration: InputDecoration(labelText: label),
+      onChanged: (text) => _values[key] = text,
+    );
+  }
+}

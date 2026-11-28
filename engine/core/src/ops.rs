@@ -269,6 +269,16 @@ fn edge(src_w: u32, src_h: u32, length: u32, long: bool, allow_up: bool) -> (u32
     )
 }
 
+/// Scale so the long edge is at most `long_edge`. Smaller images are unchanged.
+pub fn fit_long_edge(image: &Image, long_edge: u32) -> Result<Image> {
+    let long = image.width().max(image.height());
+    if long_edge == 0 || long <= long_edge {
+        return Ok(image.to_rgba8_image());
+    }
+    let (width, height) = fit_within(image.width(), image.height(), long_edge, long_edge, false);
+    resample(image, width, height, FilterType::Triangle)
+}
+
 fn resample(image: &Image, width: u32, height: u32, filter: FilterType) -> Result<Image> {
     if image.width() == width && image.height() == height {
         return Ok(image.to_rgba8_image());
@@ -593,6 +603,7 @@ mod tests {
             &Settings::default(),
             Vec::new(),
             false,
+            None,
         )
         .unwrap()
         .image
