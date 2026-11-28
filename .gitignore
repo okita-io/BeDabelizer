@@ -1,0 +1,26 @@
+# Rust
+engine/target/
+**/*.rs.bk
+
+# Flutter / Dart
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.pub-cache/
+app/.pub/
+app/build/
+app/.packages
+app/coverage/
+**/doc/api/
+**/ios/Flutter/.last_build_id
+
+# Desktop ephemeral build output
+**/ephemeral/
+**/Flutter/ephemeral/
+
+# OS and editors
+.DS_Store
+*.swp
+.idea/
+*.iml
+.vscode/

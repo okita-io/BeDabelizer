@@ -541,7 +541,9 @@ BeDabelizer/
 
 ## Status
 
-This repository is at the specification stage. There is no code yet. The README is the spec for the first version:
+The workspace is in place: a Rust workspace at `engine/` (`core`, `cli`, `bridge`) and a Flutter desktop app at `app/`. The engine runs a first batch from the command line. `bedabelizer run --stack <file.bdstack> --in <dir> --out <dir>` reads a folder and applies Resize, Crop, Flip, Set name, Set format, and Save.
+
+The README is the spec for the first version:
 
 - a Rust engine with the stack model, registry, typed data flow, alerts, preview cache and batch runner
 - a Flutter shell with the stack, `[+]` panel, options dialogs, preview and batch

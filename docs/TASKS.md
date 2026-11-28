@@ -17,7 +17,7 @@ Parallel work: after M1, M2, M4 and M5 can proceed in parallel, as can the UI tr
 
 | Milestone | Tasks | Status |
 | --- | --- | --- |
-| M0 Foundation | T-0.1 to T-0.3 | todo |
+| M0 Foundation | T-0.1 done; T-0.2 to T-0.3 todo | doing |
 | M1 Core types | T-1.1 to T-1.5 | todo |
 | M2 Stack model | T-2.1 to T-2.5 | todo |
 | M3 Pipeline | T-3.1 to T-3.5 | todo |
@@ -36,6 +36,7 @@ Parallel work: after M1, M2, M4 and M5 can proceed in parallel, as can the UI tr
 ## M0 Foundation
 
 ### T-0.1 Workspace and CI
+- **Status**: done
 - **Area**: repo root, `engine/`, `app/`, `.github/`
 - **Do**: Create the Cargo workspace (`engine/core`, `engine/cli`, `engine/bridge`) and the Flutter app skeleton. CI matrix for macOS, Windows, Linux running `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `flutter analyze`, `flutter test`.
 - **Accept**:
@@ -679,7 +680,7 @@ Version 1.0 ships when all of these hold:
 
 1. M0, then M1 in parallel with fixtures.
 2. M2 (stack, flow) and M4 (I/O) in parallel, then M3 (pipeline).
-3. First vertical slice: Resize, Crop, Flip, Set name, Set format, Save, run through the CLI on a folder (end of M3, M4, T-7.2, T-8.1). This proves the architecture.
+3. First vertical slice: Resize, Crop, Flip, Set name, Set format, Save, run through the CLI on a folder (end of M3, M4, T-7.2, T-8.1). Landed: `bedabelizer run --stack <file.bdstack> --in <dir> --out <dir>` processes a folder. Milestone rows above stay open where property tests, goldens, every format, the preview cache, and the rest of the catalog are still outstanding.
 4. M5 categories in parallel by area, with the conformance suite (T-5.10) in place first.
 5. M9 bridge, then the UI tracks in parallel: stack list and catalog (T-10.2 to T-10.6), options and editors (T-10.7 to T-10.10), preview (T-10.12, T-10.14), batch (T-10.15).
 6. M6 optional backends, M11, M12.
