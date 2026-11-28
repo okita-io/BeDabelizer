@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bedabelizer/engine.dart';
 import 'package:bedabelizer/main.dart';
 import 'package:material_ui/material_ui.dart';
@@ -43,6 +45,35 @@ void main() {
     expect(find.text('Fix the alerts before running.'), findsOneWidget);
     expect(tester.widget<FilledButton>(find.byKey(const Key('run-batch'))).onPressed, isNull);
   });
+
+  testWidgets('with agent control on, the window follows edits made from outside', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final engine = _FakeEngine();
+    await tester.pumpWidget(BeDabelizerApp(engine: engine));
+    await tester.pumpAndSettle();
+    expect(find.text('Allow agents to control this app'), findsOneWidget);
+    expect(engine.calls.any((call) => call['op'] == 'wait_change'), isFalse);
+
+    await tester.tap(find.byKey(const Key('agent-control')));
+    await tester.pumpAndSettle();
+    expect(engine.calls.any((call) => call['op'] == 'control_start'), isTrue);
+    expect(tester.widget<Switch>(find.byKey(const Key('agent-control'))).value, isTrue);
+    expect(engine.calls.any((call) => call['op'] == 'wait_change'), isTrue);
+
+    // Someone else edits the document. The window picks it up without any tap.
+    expect(find.textContaining('flip_h'), findsNothing);
+    engine.externalEdit();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('flip_h'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('agent-control')));
+    await tester.pumpAndSettle();
+    expect(engine.calls.any((call) => call['op'] == 'control_stop'), isTrue);
+    expect(tester.widget<Switch>(find.byKey(const Key('agent-control'))).value, isFalse);
+  });
 }
 
 class _FakeEngine implements Engine {
@@ -51,6 +82,17 @@ class _FakeEngine implements Engine {
   final bool alert;
   final calls = <Map<String, dynamic>>[];
   final lines = <Map<String, dynamic>>[];
+  Completer<Map<String, dynamic>>? _pendingWait;
+  bool _control = false;
+  int _rev = 1;
+
+  /// An edit that did not come from the window, like an agent would make.
+  void externalEdit() {
+    _rev++;
+    lines.add({'id': 'x$_rev', 'fn': 'flip_h', 'enabled': true, 'params': {}});
+    _pendingWait?.complete({'ok': true, 'rev': _rev, 'changed': true});
+    _pendingWait = null;
+  }
 
   static final catalog = [
     {
@@ -82,7 +124,16 @@ class _FakeEngine implements Engine {
   @override
   Future<Map<String, dynamic>> call(Map<String, dynamic> request) async {
     calls.add(Map<String, dynamic>.from(request));
+    if (request['op'] == 'wait_change') {
+      // Holds until externalEdit, like the real engine holds until something changes.
+      _pendingWait = Completer<Map<String, dynamic>>();
+      return _pendingWait!.future;
+    }
     switch (request['op']) {
+      case 'control_start':
+        _control = true;
+      case 'control_stop':
+        _control = false;
       case 'insert':
         lines.add({
           'id': 'l${lines.length + 1}',
@@ -103,7 +154,13 @@ class _FakeEngine implements Engine {
           line['enabled'] = request['enabled'];
         }
     }
-    return {'ok': true, 'catalog': catalog, 'state': _state()};
+    return {
+      'ok': true,
+      'catalog': catalog,
+      'state': _state(),
+      'rev': _rev,
+      'control': {'running': _control, 'socket': _control ? '/tmp/a.sock' : null},
+    };
   }
 
   Map<String, dynamic> _state() {

@@ -2,17 +2,18 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 
 use bedabelizer_core::CancelToken;
 use bedabelizer_core::batch::{BatchControl, BatchRequest, run_batch_with};
+use bedabelizer_core::control::{ControlServer, control_dir};
 use bedabelizer_core::error::{EngineError, ErrorCode};
 use bedabelizer_core::io;
 use bedabelizer_core::ops::{builtin_registry, fit_long_edge};
 use bedabelizer_core::output::{FormatState, OutputFormat};
-use bedabelizer_core::params::{ParamType, Params, validate_params};
+use bedabelizer_core::params::{Params, validate_params};
 use bedabelizer_core::preview::{PreviewCache, Quality, render};
-use bedabelizer_core::registry::{Backend, Backends, Category, OpSpec, Registry};
+use bedabelizer_core::registry::{Backends, Registry};
 use bedabelizer_core::settings::Settings;
 use bedabelizer_core::stack::Stack;
 use bedabelizer_core::value::Rgba;
@@ -30,6 +31,70 @@ static BATCH_RUNNING: AtomicBool = AtomicBool::new(false);
 /// document, cancels it, so only the newest request keeps working.
 static PREVIEW: LazyLock<Mutex<Arc<CancelToken>>> =
     LazyLock::new(|| Mutex::new(Arc::new(CancelToken::new())));
+
+/// Counts changes to the document. A client that watches the app (the window itself, or an
+/// agent) asks whether the count moved since it last looked.
+static REVISION: LazyLock<(Mutex<u64>, Condvar)> =
+    LazyLock::new(|| (Mutex::new(0), Condvar::new()));
+
+/// The running control socket, when agent control is switched on.
+static CONTROL: Mutex<Option<ControlServer>> = Mutex::new(None);
+
+/// Calls that leave the document as it was. Every other successful call bumps the revision.
+const READ_ONLY_OPS: &[&str] = &[
+    "state",
+    "catalog",
+    "preview",
+    "batch",
+    "batch_progress",
+    "batch_cancel",
+    "preview_cancel",
+    "inspect_image",
+    "info",
+    "wait_change",
+    "control_start",
+    "control_stop",
+    "control_status",
+];
+
+fn revision() -> u64 {
+    *REVISION
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn bump_revision() {
+    let mut rev = REVISION
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *rev += 1;
+    REVISION.1.notify_all();
+}
+
+/// Block until the revision is past `since` or `timeout` runs out. Returns the revision.
+fn wait_for_revision(since: u64, timeout: std::time::Duration) -> u64 {
+    let guard = REVISION
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (guard, _) = REVISION
+        .1
+        .wait_timeout_while(guard, timeout, |rev| *rev <= since)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *guard
+}
+
+fn control_status() -> Value {
+    let guard = CONTROL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    json!({
+        "running": guard.is_some(),
+        "socket": guard.as_ref().map(|server| server.path().display().to_string()),
+    })
+}
 
 /// Calls that change what a preview would show. They stop a render that is still going.
 const EDITING_OPS: &[&str] = &[
@@ -82,6 +147,16 @@ pub fn call(request: &str) -> String {
         ("batch", Some(value)) => return call_batch(value),
         ("preview", Some(value)) => return call_preview(value),
         ("open_image", Some(value)) => return call_open_image(value),
+        ("wait_change", Some(value)) => {
+            let since = value.get("since").and_then(Value::as_u64).unwrap_or(0);
+            let wait_ms = value
+                .get("timeout_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(25_000)
+                .min(30_000);
+            let rev = wait_for_revision(since, std::time::Duration::from_millis(wait_ms));
+            return json!({ "ok": true, "rev": rev, "changed": rev > since }).to_string();
+        }
         ("preview_cancel", _) => {
             cancel_preview();
             return json!({ "ok": true }).to_string();
@@ -142,6 +217,8 @@ struct PreviewJob {
     registry: Arc<Registry>,
     cache: Arc<Mutex<PreviewCache>>,
     quality: Quality,
+    /// Last line to apply. `None` renders the untouched source.
+    through: Option<usize>,
 }
 
 fn quality_of(value: &Value) -> Quality {
@@ -159,13 +236,34 @@ fn make_job(session: &Session, quality: Quality) -> Option<PreviewJob> {
         registry: Arc::clone(&session.registry),
         cache: Arc::clone(&session.cache),
         quality,
+        through: session.stack.selection(),
     })
+}
+
+/// Per-request options on a preview call. `through` is a line index, `"end"` for the whole
+/// stack, or `"source"` for the untouched image, and replaces the window's selection for
+/// this render only. `max_edge` caps the long edge of the returned picture.
+fn apply_preview_options(job: &mut PreviewJob, value: &Value) {
+    match value.get("through") {
+        Some(Value::String(word)) if word == "source" => job.through = None,
+        Some(Value::String(word)) if word == "end" => {
+            job.through = job.stack.lines().len().checked_sub(1);
+        }
+        Some(Value::Number(number)) => job.through = number.as_u64().map(|n| n as usize),
+        _ => {}
+    }
+    if let Some(edge) = value.get("max_edge").and_then(Value::as_u64) {
+        job.settings.proxy_long_edge = u32::try_from(edge.clamp(16, 8192)).unwrap_or(1600);
+    }
 }
 
 fn call_preview(value: &Value) -> String {
     let quality = quality_of(value);
     let token = begin_preview();
-    let job = make_job(&lock_session(), quality);
+    let job = make_job(&lock_session(), quality).map(|mut job| {
+        apply_preview_options(&mut job, value);
+        job
+    });
     let result = match job {
         Some(job) => run_preview(&job, &token),
         None => Ok(Value::Null),
@@ -200,6 +298,9 @@ fn call_open_image(value: &Value) -> String {
             session.image = previous;
         }
     }
+    if result.is_ok() {
+        bump_revision();
+    }
     respond(
         &session,
         result.map(|preview| json!({ "preview": preview })),
@@ -225,6 +326,7 @@ fn respond(session: &Session, result: Result<Value, EngineError>) -> String {
         Ok(mut body) => {
             body["ok"] = json!(true);
             body["state"] = state(session);
+            body["rev"] = json!(revision());
             body.to_string()
         }
         Err(err) => fail(err),
@@ -300,7 +402,11 @@ fn run_batch_op(request: BatchRequest) -> Result<Value, EngineError> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::clone(&control);
     let report = run_batch_with(&request, &control)?;
-    Ok(json!({ "report": report.to_text(), "cancelled": report.cancelled }))
+    Ok(json!({
+        "report": report.to_text(),
+        "cancelled": report.cancelled,
+        "result": report.to_value(),
+    }))
 }
 
 /// Call a specific session. Tests use this so they do not share the UI document.
@@ -311,6 +417,9 @@ pub fn call_session(session: &mut Session, request: &str) -> String {
     };
     let op = value.get("op").and_then(Value::as_str).unwrap_or("");
     let result = dispatch(session, op, &value);
+    if result.is_ok() && !READ_ONLY_OPS.contains(&op) {
+        bump_revision();
+    }
     respond(session, result)
 }
 
@@ -319,15 +428,25 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
         "catalog" => Ok(json!({ "catalog": catalog(&session.registry) })),
         "state" | "new" => {
             if op == "new" {
-                session.stack = Stack::new();
+                session.stack.replace_with(Stack::new());
             }
             Ok(json!({}))
         }
         "load" => {
-            let path = required_str(value, "path")?;
-            let text = std::fs::read_to_string(&path)
-                .map_err(|err| EngineError::new(ErrorCode::Io, format!("{path}: {err}")))?;
-            session.stack = Stack::from_json(&text)?;
+            let text = match (value.get("path"), value.get("json")) {
+                (_, Some(Value::String(text))) => text.clone(),
+                (_, Some(other)) if !other.is_null() => other.to_string(),
+                (Some(Value::String(path)), _) => std::fs::read_to_string(path)
+                    .map_err(|err| EngineError::new(ErrorCode::Io, format!("{path}: {err}")))?,
+                _ => {
+                    return Err(EngineError::new(
+                        ErrorCode::Usage,
+                        "path or json is required",
+                    ));
+                }
+            };
+            let loaded = Stack::from_json(&text)?;
+            session.stack.replace_with(loaded);
             Ok(json!({}))
         }
         "save" => {
@@ -349,15 +468,40 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
             for param in &spec.params {
                 params.insert(param.key, param.default_json());
             }
-            session.stack.insert_below(func, params);
-            Ok(json!({}))
+            // Parameters the caller names replace the defaults. Null keeps the default.
+            if let Some(given) = value.get("params").and_then(Value::as_object) {
+                for (key, item) in given.iter().filter(|(_, item)| !item.is_null()) {
+                    params.insert(key, item.clone());
+                }
+            }
+            validate_params(&spec.params, &params)?;
+            let id = match value.get("after").and_then(Value::as_str) {
+                None => session.stack.insert_below(func, params),
+                Some("start") => session.stack.insert_at(0, func, params),
+                Some("end") => {
+                    let end = session.stack.lines().len();
+                    session.stack.insert_at(end, func, params)
+                }
+                Some(after) => {
+                    let position = line_position(session, after)?;
+                    session.stack.insert_at(position + 1, func, params)
+                }
+            };
+            Ok(json!({ "id": id }))
         }
         "remove" => {
-            session.stack.remove_selected();
+            match value.get("id").and_then(Value::as_str) {
+                Some(id) => {
+                    line_position(session, id)?;
+                    session.stack.remove_id(id);
+                }
+                None => session.stack.remove_selected(),
+            }
             Ok(json!({}))
         }
         "enable" => {
             let id = required_str(value, "id")?;
+            line_position(session, &id)?;
             let enabled = value
                 .get("enabled")
                 .and_then(Value::as_bool)
@@ -375,17 +519,57 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
         }
         "params" => {
             let id = required_str(value, "id")?;
-            let params = params_from(value.get("params").unwrap_or(&Value::Null));
-            if let Some(line) = session.stack.lines().iter().find(|line| line.id == id) {
-                if let Some(spec) = session.registry.spec(&line.func) {
-                    validate_params(&spec.params, &params)?;
+            let position = line_position(session, &id)?;
+            let mut params = params_from(value.get("params").unwrap_or(&Value::Null));
+            if value.get("merge").and_then(Value::as_bool).unwrap_or(false) {
+                // Merge onto the current values. A null value drops the key, which puts the
+                // parameter back to its default.
+                let mut merged = session.stack.lines()[position].params.clone();
+                for (key, item) in value
+                    .get("params")
+                    .and_then(Value::as_object)
+                    .into_iter()
+                    .flatten()
+                {
+                    if item.is_null() {
+                        merged.remove(key);
+                    } else {
+                        merged.insert(key, item.clone());
+                    }
                 }
+                params = merged;
+            }
+            if let Some(spec) = session.registry.spec(&session.stack.lines()[position].func) {
+                validate_params(&spec.params, &params)?;
             }
             session.stack.set_params(&id, params);
             Ok(json!({}))
         }
+        "bind" => {
+            let id = required_str(value, "id")?;
+            let slot = required_str(value, "slot")?;
+            line_position(session, &id)?;
+            let producer = match value.get("producer") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(producer)) => {
+                    line_position(session, producer)?;
+                    Some(producer.clone())
+                }
+                Some(_) => {
+                    return Err(EngineError::new(
+                        ErrorCode::Usage,
+                        "producer must be a line id or null",
+                    ));
+                }
+            };
+            session.stack.set_binding(&id, &slot, producer);
+            Ok(json!({}))
+        }
         "move" => {
-            let from = json_index(value.get("from").unwrap_or(&Value::Null))?;
+            let from = match value.get("id").and_then(Value::as_str) {
+                Some(id) => line_position(session, id)?,
+                None => json_index(value.get("from").unwrap_or(&Value::Null))?,
+            };
             let to = json_index(value.get("to").unwrap_or(&Value::Null))?;
             session.stack.move_line(from, to);
             Ok(json!({}))
@@ -402,7 +586,7 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
             let path = PathBuf::from(required_str(value, "path")?);
             // An image that cannot be decoded must not replace the one already open.
             let previous = session.image.replace(path);
-            match preview_now(session, quality_of(value)) {
+            match preview_now(session, quality_of(value), value) {
                 Ok(preview) => Ok(json!({ "preview": preview })),
                 Err(err) => {
                     session.image = previous;
@@ -410,7 +594,38 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
                 }
             }
         }
-        "preview" => Ok(json!({ "preview": preview_now(session, quality_of(value))? })),
+        "preview" => Ok(json!({ "preview": preview_now(session, quality_of(value), value)? })),
+        "info" => Ok(json!({
+            "app": "BeDabelizer",
+            "version": bedabelizer_core::version(),
+            "pid": std::process::id(),
+            "backends": { "native": true, "magick": false, "ffmpeg": false },
+            "max_pixels": session.settings.max_pixels,
+            "control": control_status(),
+        })),
+        "inspect_image" => inspect_image(session, &required_str(value, "path")?),
+        "control_start" => {
+            let mut guard = CONTROL
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if guard.is_none() {
+                let handler: bedabelizer_core::control::Handler = Arc::new(call_guarded);
+                *guard = Some(ControlServer::start(&control_dir(), handler)?);
+            }
+            drop(guard);
+            Ok(json!({ "control": control_status() }))
+        }
+        "control_stop" => {
+            let server = CONTROL
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some(server) = server {
+                server.stop();
+            }
+            Ok(json!({ "control": control_status() }))
+        }
+        "control_status" => Ok(json!({ "control": control_status() })),
         "batch" => run_batch_op(batch_request(session, value)?),
         "batch_progress" | "batch_cancel" => Ok(json!({})),
         #[cfg(test)]
@@ -422,9 +637,40 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
     }
 }
 
-fn preview_now(session: &Session, quality: Quality) -> Result<Value, EngineError> {
+/// Index of the line with this id, or an error the caller can show.
+fn line_position(session: &Session, id: &str) -> Result<usize, EngineError> {
+    session.stack.position_of(id).ok_or_else(|| {
+        EngineError::new(
+            ErrorCode::Usage,
+            format!("there is no line with id \"{id}\""),
+        )
+    })
+}
+
+fn inspect_image(session: &Session, path: &str) -> Result<Value, EngineError> {
+    let path = PathBuf::from(path);
+    let bytes = std::fs::metadata(&path)
+        .map_err(|err| EngineError::new(ErrorCode::Io, format!("{}: {err}", path.display())))?
+        .len();
+    let (image, format) = io::decode(&path, &session.settings)?;
+    Ok(json!({
+        "path": path.display().to_string(),
+        "width": image.width(),
+        "height": image.height(),
+        "format": format,
+        "bytes": bytes,
+        "sixteen_bit": image.is_rgba16(),
+        "has_exif": image.metadata.exif.is_some(),
+        "has_icc": image.metadata.icc.is_some(),
+    }))
+}
+
+fn preview_now(session: &Session, quality: Quality, value: &Value) -> Result<Value, EngineError> {
     match make_job(session, quality) {
-        Some(job) => run_preview(&job, &CancelToken::new()),
+        Some(mut job) => {
+            apply_preview_options(&mut job, value);
+            run_preview(&job, &CancelToken::new())
+        }
         None => Ok(Value::Null),
     }
 }
@@ -441,7 +687,7 @@ fn run_preview(job: &PreviewJob, cancel: &CancelToken) -> Result<Value, EngineEr
         &Backends::native_only(),
         &job.settings,
         &job.path,
-        job.stack.selection(),
+        job.through,
         job.quality,
         cancel,
     )?;
@@ -511,94 +757,8 @@ fn catalog(registry: &Registry) -> Vec<Value> {
     registry
         .list(Backends::native_only())
         .iter()
-        .map(spec_json)
+        .map(bedabelizer_core::describe::spec_json)
         .collect()
-}
-
-fn spec_json(spec: &OpSpec) -> Value {
-    json!({
-        "id": spec.id,
-        "name": spec.name,
-        "family": spec.family,
-        "category": category_name(spec.category),
-        "backend": backend_name(spec.backend),
-        "changes_geometry": spec.changes_geometry,
-        "inputs": spec.inputs.iter().map(|slot| json!({
-            "name": slot.name,
-            "type": slot.ty.as_str(),
-            "required": slot.required,
-        })).collect::<Vec<_>>(),
-        "outputs": spec.outputs.iter().map(|slot| json!({
-            "name": slot.name,
-            "type": slot.ty.as_str(),
-        })).collect::<Vec<_>>(),
-        "params": spec.params.iter().map(|param| {
-            let (min, max, choices) = match &param.ty {
-                ParamType::Int { min, max, .. } => (Some(*min as f64), Some(*max as f64), Vec::new()),
-                ParamType::Float { min, max, .. }
-                | ParamType::Percent { min, max, .. }
-                | ParamType::Angle { min, max, .. }
-                | ParamType::Range { min, max, .. } => (Some(*min), Some(*max), Vec::new()),
-                ParamType::Enum { choices, .. } => {
-                    (None, None, choices.iter().map(|choice| (*choice).to_owned()).collect())
-                }
-                _ => (None, None, Vec::new()),
-            };
-            json!({
-                "key": param.key,
-                "label": param.label,
-                "kind": param_kind(&param.ty),
-                "default": param.default_json(),
-                "help": param.help,
-                "min": min,
-                "max": max,
-                "choices": choices,
-            })
-        }).collect::<Vec<_>>(),
-    })
-}
-
-fn param_kind(ty: &ParamType) -> &'static str {
-    match ty {
-        ParamType::Int { .. } => "int",
-        ParamType::Float { .. } => "float",
-        ParamType::Percent { .. } => "percent",
-        ParamType::Angle { .. } => "angle",
-        ParamType::Bool { .. } => "bool",
-        ParamType::String { .. } => "string",
-        ParamType::Enum { .. } => "enum",
-        ParamType::Color { .. } => "color",
-        ParamType::Point { .. } => "point",
-        ParamType::Rect { .. } => "rect",
-        ParamType::Size { .. } => "size",
-        ParamType::Range { .. } => "range",
-        ParamType::Path { .. } => "path",
-        ParamType::Curve { .. } => "curve",
-        ParamType::ColorList { .. } => "colorlist",
-        ParamType::Font { .. } => "font",
-    }
-}
-
-fn category_name(category: Category) -> &'static str {
-    match category {
-        Category::Geometry => "Geometry",
-        Category::Values => "Values",
-        Category::Selection => "Selection",
-        Category::ColorTone => "Color and tone",
-        Category::Filters => "Filters",
-        Category::Compositing => "Compositing",
-        Category::Metadata => "Metadata",
-        Category::Flow => "Flow",
-        Category::Output => "Output",
-    }
-}
-
-fn backend_name(backend: Backend) -> &'static str {
-    match backend {
-        Backend::Native => "native",
-        Backend::Magick => "magick",
-        Backend::Ffmpeg => "ffmpeg",
-    }
 }
 
 fn params_from(value: &Value) -> Params {
@@ -672,6 +832,9 @@ mod tests {
 
     #[test]
     fn catalog_insert_preview_and_batch() {
+        let _serial = GLOBAL_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut session = Session::new();
         let catalog = call_session(&mut session, r#"{"op":"catalog"}"#);
         assert!(catalog.contains("resize_pct"));
@@ -743,15 +906,23 @@ mod tests {
 
     #[test]
     fn progress_and_cancel_do_not_wait_for_the_session_lock() {
+        let _serial = GLOBAL_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _held = SESSION
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let progress: Value = serde_json::from_str(&call(r#"{"op":"batch_progress"}"#)).unwrap();
         assert_eq!(progress["ok"], true);
-        assert_eq!(progress["batch"]["running"], false);
+        // Another test may be running a batch right now, so only the shape is stable.
+        assert!(progress["batch"]["running"].is_boolean());
         let cancel: Value = serde_json::from_str(&call(r#"{"op":"batch_cancel"}"#)).unwrap();
         assert_eq!(cancel["ok"], true);
     }
+
+    /// Tests that edit through the process-wide `call` share one preview token, so they
+    /// run one at a time.
+    static GLOBAL_TESTS: Mutex<()> = Mutex::new(());
 
     fn call_json(session: &mut Session, request: Value) -> Value {
         serde_json::from_str(&call_session(session, &request.to_string())).unwrap()
@@ -846,6 +1017,9 @@ mod tests {
 
     #[test]
     fn a_new_preview_or_any_edit_cancels_the_one_that_is_running() {
+        let _serial = GLOBAL_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let first = begin_preview();
         let second = begin_preview();
         assert!(
@@ -889,6 +1063,205 @@ mod tests {
         assert_eq!(err.code, ErrorCode::Cancelled);
         let after = call_json(&mut session, json!({"op": "state"}));
         assert_eq!(after["state"]["image"], path.display().to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agents_can_edit_the_stack_by_line_id() {
+        let mut session = Session::new();
+        let a = call_json(
+            &mut session,
+            json!({"op": "insert", "fn": "flip_h", "after": "end"}),
+        );
+        let a = a["id"].as_str().unwrap().to_owned();
+        let c = call_json(
+            &mut session,
+            json!({"op": "insert", "fn": "flip_v", "after": "end"}),
+        );
+        let c = c["id"].as_str().unwrap().to_owned();
+        let b = call_json(
+            &mut session,
+            json!({"op": "insert", "fn": "resize_pct", "after": a, "params": {"percent": 25}}),
+        );
+        let b = b["id"].as_str().unwrap().to_owned();
+        let ids = |session: &mut Session| -> Vec<String> {
+            call_json(session, json!({"op": "state"}))["state"]["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|line| line["id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(ids(&mut session), vec![a.clone(), b.clone(), c.clone()]);
+
+        let first = call_json(
+            &mut session,
+            json!({"op": "insert", "fn": "flip_h", "after": "start"}),
+        );
+        assert_eq!(ids(&mut session)[0], first["id"].as_str().unwrap());
+
+        // Merging keeps the other values. Null puts a value back to its default.
+        call_json(
+            &mut session,
+            json!({"op": "params", "id": b, "merge": true, "params": {"filter": "nearest"}}),
+        );
+        let state = call_json(&mut session, json!({"op": "state"}));
+        let line = state["state"]["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == b.as_str())
+            .unwrap()
+            .clone();
+        assert_eq!(line["params"]["percent"], 25);
+        assert_eq!(line["params"]["filter"], "nearest");
+
+        // Bad input is refused with a reason instead of being ignored.
+        let bad = call_json(
+            &mut session,
+            json!({"op": "params", "id": b, "merge": true, "params": {"percent": 0}}),
+        );
+        assert_eq!(bad["ok"], false, "{bad}");
+        let missing = call_json(&mut session, json!({"op": "remove", "id": "nope"}));
+        assert_eq!(missing["ok"], false);
+
+        call_json(&mut session, json!({"op": "remove", "id": b}));
+        assert_eq!(ids(&mut session).len(), 3);
+        call_json(&mut session, json!({"op": "move", "id": c, "to": 0}));
+        assert_eq!(ids(&mut session)[0], c);
+    }
+
+    #[test]
+    fn a_stack_can_be_loaded_from_inline_json_and_inspected() {
+        let mut session = Session::new();
+        let loaded = call_json(
+            &mut session,
+            json!({"op": "load", "json": {"version": 1, "lines": [{"id": "x1", "fn": "flip_h"}]}}),
+        );
+        assert_eq!(loaded["ok"], true, "{loaded}");
+        assert_eq!(loaded["state"]["lines"][0]["id"], "x1");
+
+        let dir =
+            std::env::temp_dir().join(format!("bedabelizer-bridge-inspect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_png(&dir.join("i.png"), 6, 4);
+        let info = call_json(
+            &mut session,
+            json!({"op": "inspect_image", "path": dir.join("i.png")}),
+        );
+        assert_eq!(
+            (info["width"].as_u64(), info["height"].as_u64()),
+            (Some(6), Some(4))
+        );
+        assert_eq!(info["format"], "png");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_revision_moves_on_edits_and_wait_change_wakes_up() {
+        // The revision is process-wide and other tests edit sessions at the same time, so
+        // these checks only rely on it never going backwards.
+        for read in [
+            "state",
+            "catalog",
+            "preview",
+            "info",
+            "inspect_image",
+            "batch_progress",
+        ] {
+            assert!(
+                READ_ONLY_OPS.contains(&read),
+                "{read} must not bump the revision"
+            );
+        }
+        for edit in [
+            "insert",
+            "remove",
+            "params",
+            "enable",
+            "move",
+            "undo",
+            "redo",
+            "load",
+            "new",
+            "bind",
+            "open_image",
+        ] {
+            assert!(
+                !READ_ONLY_OPS.contains(&edit),
+                "{edit} must bump the revision"
+            );
+        }
+        let mut session = Session::new();
+        let before = call_json(&mut session, json!({"op": "state"}))["rev"]
+            .as_u64()
+            .unwrap();
+        let after = call_json(&mut session, json!({"op": "insert", "fn": "flip_h"}))["rev"]
+            .as_u64()
+            .unwrap();
+        assert!(after > before);
+
+        let behind: Value = serde_json::from_str(&call(
+            &json!({"op": "wait_change", "since": 0, "timeout_ms": 50}).to_string(),
+        ))
+        .unwrap();
+        assert_eq!(
+            behind["changed"], true,
+            "a waiter that is behind returns at once"
+        );
+
+        let now = revision();
+        let waiter = std::thread::spawn(move || {
+            serde_json::from_str::<Value>(&call(
+                &json!({"op": "wait_change", "since": now, "timeout_ms": 5000}).to_string(),
+            ))
+            .unwrap()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        bump_revision();
+        let woke = waiter.join().unwrap();
+        assert_eq!(woke["changed"], true);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_outside_client_can_drive_the_app_through_the_control_socket() {
+        let _serial = GLOBAL_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = std::env::temp_dir().join(format!("bdc-bridge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // SAFETY: no other test reads or writes this variable.
+        unsafe { std::env::set_var("BEDABELIZER_CONTROL_DIR", &dir) };
+        let mut session = Session::new();
+        let started = call_json(&mut session, json!({"op": "control_start"}));
+        assert_eq!(started["control"]["running"], true, "{started}");
+        let socket = started["control"]["socket"].as_str().unwrap().to_owned();
+
+        let ask = |request: Value| -> Value {
+            serde_json::from_str(
+                &bedabelizer_core::control::request(
+                    std::path::Path::new(&socket),
+                    &request.to_string(),
+                    None,
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let info = ask(json!({"op": "info"}));
+        assert_eq!(info["app"], "BeDabelizer");
+        assert_eq!(info["control"]["running"], true);
+        // The client edits the same document the window shows.
+        let added = ask(json!({"op": "insert", "fn": "flip_v"}));
+        assert_eq!(added["ok"], true);
+        let shown = call(&json!({"op": "state"}).to_string());
+        assert!(shown.contains("flip_v"), "{shown}");
+
+        let stopped = call_json(&mut session, json!({"op": "control_stop"}));
+        assert_eq!(stopped["control"]["running"], false);
+        assert!(!std::path::Path::new(&socket).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

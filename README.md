@@ -553,6 +553,7 @@ The README is the spec for the first version:
 - ImageMagick and ffmpeg operations appearing only when those tools are installed
 - ffmpeg as a format bridge when present
 - a command-line runner for stacks
+- an agent interface: a control socket in the app, `bedabelizer app` on the command line, and an MCP server
 - `.bdstack` save and load
 
 Not in the first version: SVG, animated image editing (animated inputs use the first frame), a runtime plugin system, and any cloud feature.
@@ -567,6 +568,13 @@ Not in the first version: SVG, animated image editing (animated inputs use the f
 - Extend the catalog by registering an operation, not by editing the stack UI.
 - Small and fast. Input files are never modified.
 - Files stay on the machine. The app reads and writes only the local paths you choose.
+
+## Agents
+
+An AI agent can use BeDabelizer through an MCP server, `bedabelizer-mcp`, and a script can
+use `bedabelizer app`. Both can drive the app that is open, so a person watches the agent's
+edits appear in the window, or work on a headless session. The user has to switch on
+"Allow agents to control this app" first. See [docs/AGENTS.md](docs/AGENTS.md).
 
 ## Specification and tasks
 

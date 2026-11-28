@@ -30,6 +30,9 @@ class _HomePageState extends State<HomePage> {
   bool _busy = false;
   double _stackFraction = 0.34;
   bool _batchRunning = false;
+  bool _agentControl = false;
+  String? _controlSocket;
+  int _rev = 0;
   String? _batchProgress;
   Timer? _progressTimer;
 
@@ -37,6 +40,9 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _refresh();
+    if (Platform.environment['BEDABELIZER_CONTROL'] == '1') {
+      unawaited(_setAgentControl(true));
+    }
   }
 
   List<Map<String, dynamic>> get _lines => _maps(_state['lines']);
@@ -67,6 +73,10 @@ class _HomePageState extends State<HomePage> {
         }
         setState(() => _banner = response['message'] as String? ?? 'The engine call failed.');
         return null;
+      }
+      final rev = response['rev'];
+      if (rev is num && rev.toInt() > _rev) {
+        _rev = rev.toInt();
       }
       setState(() {
         _banner = null;
@@ -252,8 +262,56 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  /// Switch the control socket on or off. While it is on, other programs (the command
+  /// line, an agent) can edit this window's document, and the window follows their edits.
+  Future<void> _setAgentControl(bool on) async {
+    final response = await _call({'op': on ? 'control_start' : 'control_stop'});
+    final control = response?['control'];
+    if (!mounted || control is! Map<String, dynamic>) {
+      return;
+    }
+    final running = control['running'] == true;
+    setState(() {
+      _agentControl = running;
+      _controlSocket = control['socket'] as String?;
+    });
+    if (running) {
+      unawaited(_watchChanges());
+    }
+  }
+
+  /// Long-poll the engine for edits made from outside. Our own edits update `_rev` through
+  /// the replies, so only changes made by someone else reach `_syncFromEngine`.
+  Future<void> _watchChanges() async {
+    while (mounted && _agentControl) {
+      try {
+        final reply = await widget.engine.call({
+          'op': 'wait_change',
+          'since': _rev,
+          'timeout_ms': 20000,
+        });
+        final rev = (reply['rev'] as num?)?.toInt() ?? _rev;
+        if (!mounted || !_agentControl) {
+          return;
+        }
+        if (reply['changed'] == true && rev > _rev) {
+          _rev = rev;
+          await _syncFromEngine();
+        }
+      } catch (_) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+    }
+  }
+
+  Future<void> _syncFromEngine() async {
+    await _call({'op': 'state'});
+    await _loadPreview();
+  }
+
   @override
   void dispose() {
+    _agentControl = false;
     _progressTimer?.cancel();
     super.dispose();
   }
@@ -359,6 +417,21 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         title: const Text('BeDabelizer'),
         actions: [
+          Tooltip(
+            message: _agentControl
+                ? 'Agents can edit this window. Socket: ${_controlSocket ?? ''}'
+                : 'Let the command line and AI agents edit this window',
+            child: Row(
+              children: [
+                const Text('Allow agents to control this app'),
+                Switch(
+                  key: const Key('agent-control'),
+                  value: _agentControl,
+                  onChanged: _busy ? null : _setAgentControl,
+                ),
+              ],
+            ),
+          ),
           TextButton(onPressed: _busy ? null : _openImage, child: const Text('Open image')),
           TextButton(onPressed: _busy ? null : _openStack, child: const Text('Open stack')),
           TextButton(onPressed: _busy ? null : _saveStack, child: const Text('Save stack')),

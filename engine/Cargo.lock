@@ -76,8 +76,10 @@ dependencies = [
 name = "bedabelizer-cli"
 version = "0.1.0"
 dependencies = [
+ "bedabelizer-bridge",
  "bedabelizer-core",
  "clap",
+ "serde_json",
 ]
 
 [[package]]
@@ -89,6 +91,16 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "bedabelizer-mcp"
+version = "0.1.0"
+dependencies = [
+ "bedabelizer-bridge",
+ "bedabelizer-core",
+ "clap",
+ "serde_json",
 ]
 
 [[package]]

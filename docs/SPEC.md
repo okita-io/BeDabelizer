@@ -168,6 +168,22 @@ IDs are stable. Tasks and tests refer to them.
 | FR-UI-12 | Settings: auto-orient on load, proxy size, cache size, parallel jobs, out-of-bounds policy, backend paths. |
 | FR-UI-13 | Dropping an image or folder onto the window sets the preview image or batch input. |
 
+### 3.11 Agent interface (FR-AGT)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AGT-1 | The app does not accept outside commands until the user switches on "Allow agents to control this app". Switching it off closes the socket. |
+| FR-AGT-2 | The control channel is a Unix domain socket in a folder with mode 0700, with the socket at mode 0600. It carries no network traffic. A folder that is open to other users is locked down before use. |
+| FR-AGT-3 | An outside client sends one JSON request per line and gets one JSON reply per line, in the same request language the window uses. A request line over 8 MiB is refused. |
+| FR-AGT-4 | A change made from outside shows in the window without user action. Every document edit raises a revision number, and the window waits on it. Reads do not change it. |
+| FR-AGT-5 | `bedabelizer app` finds the newest live app, removes sockets that nobody listens on, and exits with 4 and instructions when none is running. |
+| FR-AGT-6 | The MCP server speaks JSON-RPC 2.0 over standard input and output, negotiates protocol versions 2025-06-18, 2025-03-26 and 2024-11-05, and writes nothing but protocol messages to standard output. |
+| FR-AGT-7 | Every path a tool receives is resolved (`..` removed, symlinks followed) and must lie inside an allowed folder. The default is the folder the server starts in. |
+| FR-AGT-8 | A tool failure returns `isError: true` with the engine's error code and message. A protocol failure returns a JSON-RPC error. |
+| FR-AGT-9 | A client cancel stops a running `run` or `preview`. A `run` with a progress token reports files done and total. |
+| FR-AGT-10 | Replacing the stack (new, load) is one undoable edit. |
+| FR-AGT-11 | A run may take one image file as its input. It never writes over the image it reads. |
+
 ## 4. Non-functional requirements
 
 Targets below are first-release goals. Task T-PERF-1 measures the baseline, and targets that prove unrealistic are changed by editing this table with evidence.

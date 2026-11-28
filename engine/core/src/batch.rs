@@ -132,6 +132,20 @@ impl Report {
             .count()
     }
 
+    /// The report as JSON with counts, for tools that read it as data.
+    #[must_use]
+    pub fn to_value(&self) -> serde_json::Value {
+        serde_json::json!({
+            "dry_run": self.dry_run,
+            "cancelled": self.cancelled,
+            "written": self.written(),
+            "skipped": self.skipped(),
+            "failed": self.failed(),
+            "cancelled_files": self.cancelled_files(),
+            "files": serde_json::to_value(&self.files).unwrap_or_default(),
+        })
+    }
+
     pub fn to_json(&self) -> Result<String> {
         serde_json::to_string_pretty(self)
             .map_err(|err| EngineError::new(ErrorCode::Io, err.to_string()))
@@ -202,8 +216,18 @@ pub fn run_batch_with(request: &BatchRequest, control: &BatchControl) -> Result<
             "the stack has no Save line; pass --allow-no-save to run it anyway",
         ));
     }
-    let (input, output) = check_directories(&request.input, &request.output, !request.dry_run)?;
-    let (mut candidates, mut unreadable) = discover(&input, request.recursive)?;
+    // `input` may be one image file instead of a folder. The run is then a batch of one.
+    let single = request.input.is_file();
+    let (input, output) = if single {
+        check_single_file(&request.input, &request.output, !request.dry_run)?
+    } else {
+        check_directories(&request.input, &request.output, !request.dry_run)?
+    };
+    let (mut candidates, mut unreadable) = if single {
+        discover_file(&request.input)?
+    } else {
+        discover(&input, request.recursive)?
+    };
     candidates.sort_by(|left, right| {
         natural_cmp(
             &sort_key(&input, &left.path),
@@ -216,6 +240,16 @@ pub fn run_batch_with(request: &BatchRequest, control: &BatchControl) -> Result<
     let mut planned = Vec::with_capacity(candidates.len());
     for candidate in &candidates {
         let saves = plan_saves(&request.stack, &registry, candidate, &output, &planned)?;
+        // Never write over the image being read.
+        if let Some(clash) = saves.iter().find(|save| save.path == candidate.path) {
+            return Err(EngineError::new(
+                ErrorCode::Setup,
+                format!(
+                    "{} would be written over its own source image",
+                    clash.path.display()
+                ),
+            ));
+        }
         planned.push(saves);
     }
     resolve_overwrites(&mut planned);
@@ -554,25 +588,7 @@ fn check_directories(
     let input = input
         .canonicalize()
         .map_err(|err| EngineError::new(ErrorCode::Setup, err.to_string()))?;
-    if create_output {
-        std::fs::create_dir_all(output)
-            .map_err(|err| EngineError::new(ErrorCode::Io, err.to_string()))?;
-    }
-    let output = if output.exists() {
-        output
-            .canonicalize()
-            .map_err(|err| EngineError::new(ErrorCode::Setup, err.to_string()))?
-    } else if let Some(parent) = output.parent().filter(|parent| parent.exists()) {
-        let parent = parent
-            .canonicalize()
-            .map_err(|err| EngineError::new(ErrorCode::Setup, err.to_string()))?;
-        parent.join(output.file_name().unwrap_or_default())
-    } else {
-        return Err(EngineError::new(
-            ErrorCode::Setup,
-            format!("output directory {} is not available", output.display()),
-        ));
-    };
+    let output = prepare_output(output, create_output)?;
     if output == input || output.starts_with(&input) {
         return Err(EngineError::new(
             ErrorCode::Setup,
@@ -580,6 +596,82 @@ fn check_directories(
         ));
     }
     Ok((input, output))
+}
+
+/// For a single input file the output folder may sit beside it. The run still refuses
+/// to write over the source (see `run_batch_with`).
+fn check_single_file(
+    input: &Path,
+    output: &Path,
+    create_output: bool,
+) -> Result<(PathBuf, PathBuf)> {
+    let file = input
+        .canonicalize()
+        .map_err(|err| EngineError::new(ErrorCode::Setup, err.to_string()))?;
+    let output = prepare_output(output, create_output)?;
+    Ok((file, output))
+}
+
+fn prepare_output(output: &Path, create_output: bool) -> Result<PathBuf> {
+    if create_output {
+        std::fs::create_dir_all(output)
+            .map_err(|err| EngineError::new(ErrorCode::Io, err.to_string()))?;
+    }
+    if output.exists() {
+        output
+            .canonicalize()
+            .map_err(|err| EngineError::new(ErrorCode::Setup, err.to_string()))
+    } else if let Some(parent) = output.parent().filter(|parent| parent.exists()) {
+        let parent = parent
+            .canonicalize()
+            .map_err(|err| EngineError::new(ErrorCode::Setup, err.to_string()))?;
+        Ok(parent.join(output.file_name().unwrap_or_default()))
+    } else {
+        Err(EngineError::new(
+            ErrorCode::Setup,
+            format!("output directory {} is not available", output.display()),
+        ))
+    }
+}
+
+/// One input file as a batch of one.
+fn discover_file(file: &Path) -> Result<(Vec<Candidate>, Vec<FileReport>)> {
+    let path = file
+        .canonicalize()
+        .map_err(|err| EngineError::new(ErrorCode::Setup, err.to_string()))?;
+    let Some(format_name) = io::sniff_format(&path) else {
+        return Ok((
+            Vec::new(),
+            vec![FileReport {
+                source: path,
+                status: FileStatus::SkippedUnreadable,
+                outputs: Vec::new(),
+                message: Some("the file is not a readable image".to_owned()),
+                code: Some(ErrorCode::Decode.as_str().to_owned()),
+            }],
+        ));
+    };
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("image")
+        .to_owned();
+    let stem = Path::new(&file_name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("image")
+        .to_owned();
+    Ok((
+        vec![Candidate {
+            path,
+            relative_dir: PathBuf::new(),
+            file_name,
+            stem,
+            format_name,
+            index: 0,
+        }],
+        Vec::new(),
+    ))
 }
 
 fn discover(root: &Path, recursive: bool) -> Result<(Vec<Candidate>, Vec<FileReport>)> {
@@ -737,6 +829,7 @@ fn chunks(text: &str) -> Vec<Chunk> {
 mod tests {
     use super::*;
     use crate::image::Image;
+    use crate::io::decode;
     use crate::output::{FormatState, OutputFormat};
     use crate::value::Rgba;
 
@@ -819,6 +912,71 @@ mod tests {
         assert_eq!((image.width(), image.height()), (1, 1));
         assert_eq!(image.pixel(0, 0)[0], 200);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn repo_images_become_opaque_1024_webp_squares() {
+        let input = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test");
+        let sources: Vec<_> = std::fs::read_dir(&input)
+            .map(|dir| {
+                dir.filter_map(|entry| entry.ok())
+                    .map(|entry| entry.path())
+                    .filter(|path| {
+                        path.extension()
+                            .and_then(|ext| ext.to_str())
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if sources.is_empty() {
+            eprintln!("skipping: no PNG files in {}", input.display());
+            return;
+        }
+        let output =
+            std::env::temp_dir().join(format!("bedabelizer-square-webp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&output);
+        std::fs::create_dir_all(&output).unwrap();
+        // The samples are 1200×608 or 832×1216. A long edge of 1024 would leave
+        // the other side shorter than 1024, so the square crop would not fit.
+        // The short edge is brought to 1024 and the leftover long edge is cropped.
+        let stack = Stack::from_json(
+            r##"{
+              "version": 1,
+              "lines": [
+                {"id": "r", "fn": "resize_short", "params": {"length": 1024, "allow_upscale": true, "filter": "lanczos"}},
+                {"id": "c", "fn": "crop_aspect", "params": {"ratio_w": 1, "ratio_h": 1, "anchor": "center"}},
+                {"id": "f", "fn": "flatten_alpha", "params": {"background": "#ffffffff"}},
+                {"id": "m", "fn": "set_format", "params": {"format": "webp"}},
+                {"id": "s", "fn": "save", "params": {"if_exists": "overwrite", "metadata": "strip"}}
+              ]
+            }"##,
+        )
+        .unwrap();
+        let report = run_batch(&BatchRequest {
+            stack,
+            input: input.clone(),
+            output: output.clone(),
+            settings: Settings::default(),
+            recursive: false,
+            dry_run: false,
+            allow_no_save: false,
+        })
+        .unwrap();
+        assert_eq!(report.failed(), 0, "{report:?}");
+        assert_eq!(report.written(), sources.len(), "{report:?}");
+        for source in &sources {
+            let stem = source.file_stem().unwrap().to_str().unwrap();
+            let written = output.join(format!("{stem}.webp"));
+            assert!(written.is_file(), "missing {}", written.display());
+            let (image, _) = decode(&written, &Settings::default()).unwrap();
+            assert_eq!((image.width(), image.height()), (1024, 1024), "{stem}");
+            assert!(
+                image.to_rgba8_vec().chunks_exact(4).all(|px| px[3] == 255),
+                "{stem} still has transparency"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&output);
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -1009,5 +1167,34 @@ mod tests {
             assert_eq!(out.metadata.exif.is_some(), expect_kept, "{policy}: EXIF");
             let _ = std::fs::remove_dir_all(&root);
         }
+    }
+
+    #[test]
+    fn a_single_file_runs_as_a_batch_of_one_and_never_overwrites_its_source() {
+        let root = scratch("single");
+        write_image(&root.join("in/photo.png"), [9, 9, 9], OutputFormat::Png);
+        let mut req = request(&root, png_stack("overwrite"), 1);
+        req.input = root.join("in/photo.png");
+        let report = run_batch(&req).unwrap();
+        assert_eq!(report.written(), 1, "{}", report.to_text());
+        assert!(root.join("out/photo.png").is_file());
+
+        // The output folder is the source's own folder, so the result would be the source.
+        req.output = root.join("in");
+        let err = run_batch(&req).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Setup);
+        assert!(err.message.contains("own source"), "{}", err.message);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_report_value_carries_counts_and_files() {
+        let root = scratch("value");
+        write_image(&root.join("in/a.png"), [1, 2, 3], OutputFormat::Png);
+        let report = run_batch(&request(&root, png_stack("skip"), 1)).unwrap();
+        let value = report.to_value();
+        assert_eq!(value["written"], 1);
+        assert_eq!(value["files"][0]["status"], "written");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

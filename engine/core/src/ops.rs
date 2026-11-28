@@ -14,7 +14,7 @@ use crate::settings::{OobPolicy, Settings};
 use crate::value::{Rgba, Value};
 
 pub fn register(registry: &mut Registry) -> Result<()> {
-    let ops: Vec<Box<dyn Operation>> = vec![
+    let mut ops: Vec<Box<dyn Operation>> = vec![
         Box::new(AutoOrient),
         Box::new(Resize(ResizeMode::Pixels)),
         Box::new(Resize(ResizeMode::Percent)),
@@ -33,11 +33,16 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         Box::new(Rotate(Turn::Half)),
         Box::new(Move(MoveMode::Pixels)),
         Box::new(Move(MoveMode::Percent)),
+        Box::new(Flatten),
         Box::new(TextOp),
         Box::new(SetName),
         Box::new(SetFormat),
         Box::new(Save),
     ];
+    for anchor in Anchor::ALL {
+        ops.push(Box::new(Scale(anchor)));
+    }
+    ops.push(Box::new(CropAspect));
     for op in ops {
         registry.push(op)?;
     }
@@ -81,6 +86,97 @@ struct Crop(bool);
 struct Flip(bool);
 struct Rotate(Turn);
 struct Move(MoveMode);
+struct Scale(Anchor);
+struct CropAspect;
+struct Flatten;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Anchor {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl Anchor {
+    const ALL: [Self; 9] = [
+        Self::TopLeft,
+        Self::Top,
+        Self::TopRight,
+        Self::Left,
+        Self::Center,
+        Self::Right,
+        Self::BottomLeft,
+        Self::Bottom,
+        Self::BottomRight,
+    ];
+
+    fn catalog(self) -> (&'static str, &'static str) {
+        match self {
+            Self::TopLeft => ("scale_tl", "Scale (top left)"),
+            Self::Top => ("scale_t", "Scale (top)"),
+            Self::TopRight => ("scale_tr", "Scale (top right)"),
+            Self::Left => ("scale_l", "Scale (left)"),
+            Self::Center => ("scale_c", "Scale (center)"),
+            Self::Right => ("scale_r", "Scale (right)"),
+            Self::BottomLeft => ("scale_bl", "Scale (bottom left)"),
+            Self::Bottom => ("scale_b", "Scale (bottom)"),
+            Self::BottomRight => ("scale_br", "Scale (bottom right)"),
+        }
+    }
+
+    fn parse(text: &str) -> Result<Self> {
+        Ok(match text {
+            "top_left" => Self::TopLeft,
+            "top" => Self::Top,
+            "top_right" => Self::TopRight,
+            "left" => Self::Left,
+            "center" => Self::Center,
+            "right" => Self::Right,
+            "bottom_left" => Self::BottomLeft,
+            "bottom" => Self::Bottom,
+            "bottom_right" => Self::BottomRight,
+            _ => {
+                return Err(EngineError::param(
+                    "anchor",
+                    format!("\"{text}\" is not an anchor"),
+                ));
+            }
+        })
+    }
+
+    /// The pixel that stays fixed. Even sizes use the pixel just before the midpoint.
+    fn pixel(self, width: u32, height: u32) -> (i64, i64) {
+        let along = |edge: u32, place: Place| match place {
+            Place::Start => 0,
+            Place::Middle => i64::from(edge) / 2,
+            Place::End => i64::from(edge.saturating_sub(1)),
+        };
+        let (x, y) = match self {
+            Self::TopLeft => (Place::Start, Place::Start),
+            Self::Top => (Place::Middle, Place::Start),
+            Self::TopRight => (Place::End, Place::Start),
+            Self::Left => (Place::Start, Place::Middle),
+            Self::Center => (Place::Middle, Place::Middle),
+            Self::Right => (Place::End, Place::Middle),
+            Self::BottomLeft => (Place::Start, Place::End),
+            Self::Bottom => (Place::Middle, Place::End),
+            Self::BottomRight => (Place::End, Place::End),
+        };
+        (along(width, x), along(height, y))
+    }
+}
+
+enum Place {
+    Start,
+    Middle,
+    End,
+}
 struct AutoOrient;
 struct TextOp;
 struct SetName;
@@ -565,6 +661,150 @@ impl Operation for Move {
     }
 }
 
+impl Operation for Scale {
+    fn spec(&self) -> OpSpec {
+        let (id, name) = self.0.catalog();
+        geometry(id, name, "scale")
+        .param(
+            Param::percent("percent")
+                .default_num(100.0)
+                .limit(1.0, 1000.0)
+                .label("Percent")
+                .help("100 leaves the image unchanged. Above 100 crops around the anchor. Below 100 leaves a transparent margin."),
+        )
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
+        let percent = ctx.f64("percent")?;
+        if percent <= 0.0 {
+            return Err(EngineError::param("percent", "must be greater than zero"));
+        }
+        let (width, height) = (ctx.image.width(), ctx.image.height());
+        let (ax, ay) = self.0.pixel(width, height);
+        // Nearest sample. At 100 percent every destination pixel reads itself.
+        let factor = 100.0 / percent;
+        *ctx.image = ctx.image.remap(width, height, |x, y| {
+            let sx = (ax as f64 + (f64::from(x) - ax as f64) * factor).round() as i64;
+            let sy = (ay as f64 + (f64::from(y) - ay as f64) * factor).round() as i64;
+            if sx >= 0 && sy >= 0 && sx < i64::from(width) && sy < i64::from(height) {
+                Some((
+                    u32::try_from(sx).unwrap_or(0),
+                    u32::try_from(sy).unwrap_or(0),
+                ))
+            } else {
+                None
+            }
+        });
+        Ok(())
+    }
+}
+
+fn anchor_param() -> Param {
+    Param::choices(
+        "anchor",
+        &[
+            "top_left",
+            "top",
+            "top_right",
+            "left",
+            "center",
+            "right",
+            "bottom_left",
+            "bottom",
+            "bottom_right",
+        ],
+        "center",
+    )
+    .label("Anchor")
+}
+
+impl Operation for CropAspect {
+    fn spec(&self) -> OpSpec {
+        geometry("crop_aspect", "Crop (aspect ratio)", "crop")
+            .param(anchor_param())
+            .param(
+                Param::int("ratio_w")
+                    .default_int(1)
+                    .limit(1.0, 10_000.0)
+                    .label("Ratio width"),
+            )
+            .param(
+                Param::int("ratio_h")
+                    .default_int(1)
+                    .limit(1.0, 10_000.0)
+                    .label("Ratio height"),
+            )
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
+        let anchor = Anchor::parse(&ctx.string("anchor")?)?;
+        let (x, y, width, height) = aspect_box(
+            ctx.image.width(),
+            ctx.image.height(),
+            ctx.i64("ratio_w")?.max(1),
+            ctx.i64("ratio_h")?.max(1),
+            anchor,
+        );
+        *ctx.image = crop_pixels(ctx.image, x, y, width, height, ctx.settings.oob_policy)?;
+        Ok(())
+    }
+}
+
+/// Largest axis-aligned box of ratio `ratio_w:ratio_h` that fits in the image.
+fn aspect_box(
+    img_w: u32,
+    img_h: u32,
+    ratio_w: i64,
+    ratio_h: i64,
+    anchor: Anchor,
+) -> (i64, i64, i64, i64) {
+    let img_w = i64::from(img_w.max(1));
+    let img_h = i64::from(img_h.max(1));
+    let ratio_w = ratio_w.max(1);
+    let ratio_h = ratio_h.max(1);
+    let mut width = (img_h * ratio_w / ratio_h).clamp(1, img_w);
+    let height = (width * ratio_h / ratio_w).clamp(1, img_h);
+    width = (height * ratio_w / ratio_h).clamp(1, img_w);
+    let spare_x = img_w - width;
+    let spare_y = img_h - height;
+    let (ax, ay) = anchor.pixel(
+        u32::try_from(img_w).unwrap_or(1),
+        u32::try_from(img_h).unwrap_or(1),
+    );
+    let x = if img_w <= 1 {
+        0
+    } else {
+        (spare_x * ax / (img_w - 1)).clamp(0, spare_x)
+    };
+    let y = if img_h <= 1 {
+        0
+    } else {
+        (spare_y * ay / (img_h - 1)).clamp(0, spare_y)
+    };
+    (x, y, width, height)
+}
+
+impl Operation for Flatten {
+    fn spec(&self) -> OpSpec {
+        OpSpec::new(
+            "flatten_alpha",
+            "Flatten alpha",
+            Category::ColorTone,
+            Backend::Native,
+        )
+        .param(
+            Param::color("background", [255, 255, 255, 255])
+                .label("Background")
+                .help("Transparent pixels are composited onto this color. The result is opaque."),
+        )
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
+        *ctx.image = crate::io::flatten(ctx.image, ctx.color("background")?);
+        Ok(())
+    }
+}
+
 impl Operation for TextOp {
     fn spec(&self) -> OpSpec {
         OpSpec::new("text", "Text", Category::Values, Backend::Native)
@@ -955,6 +1195,95 @@ mod tests {
         );
         assert_eq!(by_percent.pixel(0, 0), [0, 0, 0, 0]);
         assert_eq!(by_percent.pixel(2, 0), [4, 0, 0, 255]);
+    }
+
+    #[test]
+    fn scale_keeps_the_canvas_and_the_anchor_pixel() {
+        let registry = builtin_registry();
+        for id in ["scale_tl", "scale_c", "scale_br"] {
+            let spec = registry.spec(id).unwrap();
+            assert!(spec.changes_geometry, "{id}");
+        }
+        let image = Image::from_rgba8(
+            4,
+            1,
+            vec![1, 0, 0, 255, 2, 0, 0, 255, 3, 0, 0, 255, 4, 0, 0, 255],
+        )
+        .unwrap();
+        let same = run(image.clone(), |stack| {
+            stack.insert_below("scale_l", Params::new());
+        });
+        assert_eq!(same.to_rgba8_vec(), image.to_rgba8_vec());
+
+        let shrunk = run(image.clone(), |stack| {
+            let mut params = Params::new();
+            params.insert("percent", json!(50));
+            stack.insert_below("scale_l", params);
+        });
+        assert_eq!((shrunk.width(), shrunk.height()), (4, 1));
+        assert_eq!(shrunk.pixel(0, 0), [1, 0, 0, 255]);
+        assert_eq!(shrunk.pixel(2, 0), [0, 0, 0, 0]);
+
+        let zoomed = run(image, |stack| {
+            let mut params = Params::new();
+            params.insert("percent", json!(200));
+            stack.insert_below("scale_l", params);
+        });
+        assert_eq!(zoomed.pixel(0, 0), [1, 0, 0, 255]);
+        assert_eq!(zoomed.pixel(3, 0), [3, 0, 0, 255]);
+
+        let mut wide = [0, 0, 0, 255].repeat(15);
+        let at = (5 + 2) * 4;
+        wide[at..at + 4].copy_from_slice(&[9, 8, 7, 255]);
+        let marked = Image::from_rgba8(5, 3, wide).unwrap();
+        let around_center = run(marked, |stack| {
+            let mut params = Params::new();
+            params.insert("percent", json!(250));
+            stack.insert_below("scale_c", params);
+        });
+        assert_eq!((around_center.width(), around_center.height()), (5, 3));
+        assert_eq!(around_center.pixel(2, 1), [9, 8, 7, 255]);
+    }
+
+    #[test]
+    fn flatten_composites_onto_the_background_and_clears_alpha() {
+        let image = Image::from_rgba8(1, 2, vec![0, 0, 0, 0, 0, 0, 255, 128]).unwrap();
+        let flat = run(image, |stack| {
+            stack.insert_below("flatten_alpha", Params::new());
+        });
+        assert_eq!(flat.pixel(0, 0), [255, 255, 255, 255]);
+        let blended = flat.pixel(0, 1);
+        assert_eq!(blended[3], 255);
+        assert_eq!(blended[0], blended[1]);
+        assert!(blended[0] < blended[2]);
+    }
+
+    #[test]
+    fn aspect_crop_is_the_largest_box_at_the_anchor() {
+        let image = Image::from_rgba8(4, 2, [5, 0, 0, 255].repeat(8)).unwrap();
+        let centered = run(image.clone(), |stack| {
+            stack.insert_below("crop_aspect", Params::new());
+        });
+        assert_eq!((centered.width(), centered.height()), (2, 2));
+        let left = run(image.clone(), |stack| {
+            let mut params = Params::new();
+            params.insert("anchor", json!("left"));
+            stack.insert_below("crop_aspect", params);
+        });
+        assert_eq!((left.width(), left.height()), (2, 2));
+        let right = run(image, |stack| {
+            let mut params = Params::new();
+            params.insert("anchor", json!("right"));
+            params.insert("ratio_w", json!(1));
+            params.insert("ratio_h", json!(1));
+            stack.insert_below("crop_aspect", params);
+        });
+        assert_eq!((right.width(), right.height()), (2, 2));
+        let (x, _, width, height) = aspect_box(4, 2, 1, 1, Anchor::Center);
+        assert_eq!((x, width, height), (1, 2, 2));
+        assert_eq!(aspect_box(4, 2, 1, 1, Anchor::Left).0, 0);
+        assert_eq!(aspect_box(4, 2, 1, 1, Anchor::Right).0, 2);
+        assert_eq!(aspect_box(100, 50, 1, 1, Anchor::Center), (25, 0, 50, 50));
     }
 
     #[test]

@@ -6,6 +6,8 @@
 pub mod batch;
 pub mod cancel;
 pub mod conformance;
+pub mod control;
+pub mod describe;
 pub mod error;
 pub mod image;
 pub mod io;

@@ -125,6 +125,52 @@ impl Stack {
         id
     }
 
+    /// Insert a new line at `index` (clamped to the end) and select it.
+    pub fn insert_at(&mut self, index: usize, func: impl Into<String>, params: Params) -> String {
+        let id = self.alloc_id();
+        let line = Line {
+            id: id.clone(),
+            func: func.into(),
+            params,
+            inputs: BTreeMap::new(),
+            enabled: true,
+            note: None,
+            extra: BTreeMap::new(),
+        };
+        self.edit(|stack| {
+            let index = index.min(stack.lines.len());
+            stack.lines.insert(index, line);
+            stack.selection = Some(index);
+        });
+        id
+    }
+
+    /// Replace every line with those of `other`, as one undoable edit. Loading a stack and
+    /// starting a new one both use this, so neither throws the history away.
+    pub fn replace_with(&mut self, other: Stack) {
+        let Stack {
+            lines,
+            selection,
+            extra,
+            version,
+            next_id,
+            ..
+        } = other;
+        self.next_id = self.next_id.max(next_id);
+        self.edit(|stack| {
+            stack.lines = lines;
+            stack.selection = selection;
+            stack.extra = extra;
+            stack.version = version;
+        });
+    }
+
+    /// Position of the line with this id.
+    #[must_use]
+    pub fn position_of(&self, id: &str) -> Option<usize> {
+        self.lines.iter().position(|line| line.id == id)
+    }
+
     pub fn remove_selected(&mut self) {
         let Some(index) = self.selection else {
             return;
@@ -660,5 +706,25 @@ mod tests {
         assert_eq!(again.to_json().unwrap(), stack.to_json().unwrap());
         assert!(Stack::from_json("{\"version\": 2, \"lines\": []}").is_err());
         assert!(Stack::from_json("{").is_err());
+    }
+
+    #[test]
+    fn replacing_the_stack_is_one_undoable_edit() {
+        let mut stack = Stack::new();
+        stack.insert_below("flip_h", Params::new());
+        stack.insert_below("flip_v", Params::new());
+        let other =
+            Stack::from_json(r#"{"version":1,"lines":[{"id":"z","fn":"resize_pct"}]}"#).unwrap();
+        stack.replace_with(other);
+        assert_eq!(stack.lines().len(), 1);
+        assert_eq!(stack.lines()[0].id, "z");
+        assert!(stack.undo());
+        assert_eq!(stack.lines().len(), 2, "undo brings the old stack back");
+        assert!(stack.redo());
+        assert_eq!(stack.lines()[0].id, "z");
+        stack.replace_with(Stack::new());
+        assert!(stack.lines().is_empty());
+        assert!(stack.undo());
+        assert_eq!(stack.lines().len(), 1);
     }
 }

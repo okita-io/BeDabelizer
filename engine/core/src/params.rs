@@ -406,6 +406,10 @@ impl Params {
         self.map.insert(key.into(), value);
     }
 
+    pub fn remove(&mut self, key: &str) {
+        self.map.remove(key);
+    }
+
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.map.get(key)

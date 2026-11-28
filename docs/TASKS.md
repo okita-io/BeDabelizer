@@ -22,7 +22,7 @@ Parallel work: after M1, M2, M4 and M5 can proceed in parallel, as can the UI tr
 | M2 Stack model | T-2.1 to T-2.5 | todo |
 | M3 Pipeline | T-3.1 to T-3.5 | todo |
 | M4 Image I/O and output | T-4.1 to T-4.7 | todo |
-| M5 Native operations | T-5.10 done; T-5.1 doing (quarter turns and move); T-5.2 to T-5.9 todo | doing |
+| M5 Native operations | T-5.10 done; T-5.1 doing (turns, move, scale, aspect crop); T-5.2 to T-5.9 todo | doing |
 | M6 Optional backends | T-6.1 to T-6.5 | todo |
 | M7 Batch | T-7.1 to T-7.6 | todo |
 | M8 Command line | T-8.1 to T-8.2 | todo |
@@ -256,7 +256,7 @@ Parallel work: after M1, M2, M4 and M5 can proceed in parallel, as can the UI tr
 Every operation task follows the template in SPEC 8.3 and the rules in SPEC section 6. In the tables, "Accept" lists additions to the template. Ids use `_px`, `_pct` and similar suffixes for variants.
 
 ### T-5.1 Geometry (Needs: T-1.4, T-3.1)
-- **Status**: doing. Landed besides the first-slice resize, crop, and flip: `rot_90cw`, `rot_90ccw`, `rot_180`, `move_px`, `move_pct`. The rest of this table is still open.
+- **Status**: doing. Landed besides the first-slice resize, crop, and flip: `rot_90cw`, `rot_90ccw`, `rot_180`, `move_px`, `move_pct`, the nine `scale_*` anchors, and `crop_aspect`. The rest of this table is still open.
 
 | Operation (ids) | Accept |
 | --- | --- |
@@ -667,6 +667,20 @@ Widget tests accompany every UI task. E2E flows from SPEC 8.4 are listed at the 
 
 ---
 
+## M13 Agent interface
+
+Built after the first vertical slice. Requirements are FR-AGT-1 to FR-AGT-11 in the spec.
+
+| Task | What | Status |
+| --- | --- | --- |
+| T-13.1 | Control socket in core: private folder, 0600 socket, discovery, stale cleanup, line limit | done |
+| T-13.2 | Bridge: control on/off, revision counter, `wait_change`, edits by line id, inline stack load, `inspect_image`, `info` | done |
+| T-13.3 | `bedabelizer app` subcommands | done |
+| T-13.4 | `bedabelizer-mcp` server: 16 tools, path fences, progress, cancel, app and headless modes | done |
+| T-13.5 | Window: control switch, follows outside edits | done, not run (no Flutter here) |
+| T-13.6 | Windows transport for the control socket (named pipe) | todo |
+| T-13.7 | MCP resources for stack files and operation docs; prompts for common jobs | todo |
+
 ## Release gates
 
 Version 1.0 ships when all of these hold:
@@ -683,6 +697,6 @@ Version 1.0 ships when all of these hold:
 1. M0, then M1 in parallel with fixtures.
 2. M2 (stack, flow) and M4 (I/O) in parallel, then M3 (pipeline).
 3. First vertical slice: Resize, Crop, Flip, Set name, Set format, Save, run through the CLI on a folder (end of M3, M4, T-7.2, T-8.1). Landed: `bedabelizer run --stack <file.bdstack> --in <dir> --out <dir>` processes a folder. Milestone rows above stay open where property tests, goldens, every format, the preview cache, and the rest of the catalog are still outstanding.
-4. M5 categories in parallel by area, with the conformance suite (T-5.10) in place first. Landed: the suite runs on the registry, and geometry has quarter turns and move.
+4. M5 categories in parallel by area, with the conformance suite (T-5.10) in place first. Landed: the suite, quarter turns, move, scale from anchor, and aspect-ratio crop.
 5. M9 bridge, then the UI tracks in parallel: stack list and catalog (T-10.2 to T-10.6), options and editors (T-10.7 to T-10.10), preview (T-10.12, T-10.14), batch (T-10.15).
 6. M6 optional backends, M11, M12.
