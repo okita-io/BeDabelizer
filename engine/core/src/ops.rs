@@ -1,4 +1,4 @@
-//! Native operations for the first batch: geometry plus name, format, and save.
+//! Native operations. Geometry grows with the catalog; name, format, and save stay here.
 
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageBuffer, RgbaImage};
@@ -28,6 +28,11 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         Box::new(Crop(true)),
         Box::new(Flip(true)),
         Box::new(Flip(false)),
+        Box::new(Rotate(Turn::Cw90)),
+        Box::new(Rotate(Turn::Ccw90)),
+        Box::new(Rotate(Turn::Half)),
+        Box::new(Move(MoveMode::Pixels)),
+        Box::new(Move(MoveMode::Percent)),
         Box::new(TextOp),
         Box::new(SetName),
         Box::new(SetFormat),
@@ -46,6 +51,19 @@ pub fn builtin_registry() -> Registry {
     registry
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    Cw90,
+    Ccw90,
+    Half,
+}
+
+#[derive(Clone, Copy)]
+enum MoveMode {
+    Pixels,
+    Percent,
+}
+
 #[derive(Clone, Copy)]
 enum ResizeMode {
     Pixels,
@@ -61,6 +79,8 @@ enum ResizeMode {
 struct Resize(ResizeMode);
 struct Crop(bool);
 struct Flip(bool);
+struct Rotate(Turn);
+struct Move(MoveMode);
 struct AutoOrient;
 struct TextOp;
 struct SetName;
@@ -450,6 +470,101 @@ impl Operation for Flip {
     }
 }
 
+/// Quarter turns copy pixels. They do not resample.
+///
+/// Clockwise is a positive turn in image coordinates, where y grows downward.
+/// `rot_90cw` sends source `(x, y)` to `(height - 1 - y, x)`.
+impl Operation for Rotate {
+    fn spec(&self) -> OpSpec {
+        let (id, name) = match self.0 {
+            Turn::Cw90 => ("rot_90cw", "Rotate (90 clockwise)"),
+            Turn::Ccw90 => ("rot_90ccw", "Rotate (90 counterclockwise)"),
+            Turn::Half => ("rot_180", "Rotate (180)"),
+        };
+        geometry(id, name, "rotate")
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
+        let (width, height) = (ctx.image.width(), ctx.image.height());
+        *ctx.image = ctx.image.remap(
+            if self.0 == Turn::Half { width } else { height },
+            if self.0 == Turn::Half { height } else { width },
+            |x, y| Some(turn_source(self.0, x, y, width, height)),
+        );
+        Ok(())
+    }
+}
+
+fn turn_source(turn: Turn, x: u32, y: u32, width: u32, height: u32) -> (u32, u32) {
+    match turn {
+        Turn::Cw90 => (y, height - 1 - x),
+        Turn::Ccw90 => (width - 1 - y, x),
+        Turn::Half => (width - 1 - x, height - 1 - y),
+    }
+}
+
+impl Operation for Move {
+    fn spec(&self) -> OpSpec {
+        let (id, name, dx, dy) = match self.0 {
+            MoveMode::Pixels => (
+                "move_px",
+                "Move (pixels)",
+                Param::int("dx")
+                    .default_int(0)
+                    .limit(-100_000.0, 100_000.0)
+                    .pixels()
+                    .label("Right")
+                    .help("Positive values move the content right. Uncovered pixels become transparent."),
+                Param::int("dy")
+                    .default_int(0)
+                    .limit(-100_000.0, 100_000.0)
+                    .pixels()
+                    .label("Down")
+                    .help("Positive values move the content down."),
+            ),
+            MoveMode::Percent => (
+                "move_pct",
+                "Move (percent)",
+                Param::percent("dx")
+                    .default_num(0.0)
+                    .limit(-1000.0, 1000.0)
+                    .label("Right")
+                    .help("Percent of the image width. Positive values move the content right."),
+                Param::percent("dy")
+                    .default_num(0.0)
+                    .limit(-1000.0, 1000.0)
+                    .label("Down")
+                    .help("Percent of the image height. Positive values move the content down."),
+            ),
+        };
+        geometry(id, name, "move").param(dx).param(dy)
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
+        let (dx, dy) = match self.0 {
+            MoveMode::Pixels => (ctx.i64("dx")?, ctx.i64("dy")?),
+            MoveMode::Percent => (
+                pct(ctx.f64("dx")?, ctx.image.width()),
+                pct(ctx.f64("dy")?, ctx.image.height()),
+            ),
+        };
+        let (width, height) = (ctx.image.width(), ctx.image.height());
+        *ctx.image = ctx.image.remap(width, height, |x, y| {
+            let sx = i64::from(x) - dx;
+            let sy = i64::from(y) - dy;
+            if sx >= 0 && sy >= 0 && sx < i64::from(width) && sy < i64::from(height) {
+                Some((
+                    u32::try_from(sx).unwrap_or(0),
+                    u32::try_from(sy).unwrap_or(0),
+                ))
+            } else {
+                None
+            }
+        });
+        Ok(())
+    }
+}
+
 impl Operation for TextOp {
     fn spec(&self) -> OpSpec {
         OpSpec::new("text", "Text", Category::Values, Backend::Native)
@@ -754,6 +869,92 @@ mod tests {
             resized.to_rgba16_vec(),
             vec![40_000, 20_000, 10_000, 65_535]
         );
+    }
+
+    #[test]
+    fn quarter_turns_are_exact_and_four_clockwise_turns_restore_the_image() {
+        // Distinct corners so the clockwise mapping is visible:
+        // source (0, 0) lands at (height - 1 - y, x) = (0, 0) on a 2×1,
+        // and source (1, 0) lands at (0, 1).
+        let image = Image::from_rgba8(
+            2,
+            2,
+            vec![1, 0, 0, 255, 2, 0, 0, 255, 3, 0, 0, 255, 4, 0, 0, 200],
+        )
+        .unwrap();
+        let clockwise = run(image.clone(), |stack| {
+            stack.insert_below("rot_90cw", Params::new());
+        });
+        assert_eq!((clockwise.width(), clockwise.height()), (2, 2));
+        assert_eq!(clockwise.pixel(1, 0), [1, 0, 0, 255]);
+        assert_eq!(clockwise.pixel(1, 1), [2, 0, 0, 255]);
+        assert_eq!(clockwise.pixel(0, 1), [4, 0, 0, 200]);
+        assert_eq!(clockwise.pixel(0, 0), [3, 0, 0, 255]);
+
+        let restored = run(image.clone(), |stack| {
+            for _ in 0..4 {
+                stack.insert_below("rot_90cw", Params::new());
+            }
+        });
+        assert_eq!(restored.to_rgba8_vec(), image.to_rgba8_vec());
+
+        let around = run(image.clone(), |stack| {
+            stack.insert_below("rot_90cw", Params::new());
+            stack.insert_below("rot_90ccw", Params::new());
+        });
+        assert_eq!(around.to_rgba8_vec(), image.to_rgba8_vec());
+
+        let half = run(image.clone(), |stack| {
+            stack.insert_below("rot_180", Params::new());
+            stack.insert_below("rot_180", Params::new());
+        });
+        assert_eq!(half.to_rgba8_vec(), image.to_rgba8_vec());
+        assert!(half.is_rgba16() == image.is_rgba16());
+    }
+
+    #[test]
+    fn rotate_keeps_sixteen_bit_samples() {
+        let image = Image::from_rgba16(1, 2, vec![1000, 2000, 3000, 4000, 5, 6, 7, 8]).unwrap();
+        let turned = run(image, |stack| {
+            stack.insert_below("rot_90cw", Params::new());
+        });
+        assert!(turned.is_rgba16());
+        assert_eq!((turned.width(), turned.height()), (2, 1));
+        assert_eq!(
+            turned.to_rgba16_vec(),
+            vec![5, 6, 7, 8, 1000, 2000, 3000, 4000]
+        );
+    }
+
+    #[test]
+    fn move_shifts_content_and_leaves_transparent_margin() {
+        let image = Image::from_rgba8(2, 1, vec![9, 8, 7, 255, 1, 2, 3, 255]).unwrap();
+        let shifted = run(image.clone(), |stack| {
+            let mut params = Params::new();
+            params.insert("dx", json!(1));
+            params.insert("dy", json!(0));
+            stack.insert_below("move_px", params);
+        });
+        assert_eq!((shifted.width(), shifted.height()), (2, 1));
+        assert_eq!(shifted.pixel(0, 0), [0, 0, 0, 0]);
+        assert_eq!(shifted.pixel(1, 0), [9, 8, 7, 255]);
+
+        let still = run(image, |stack| {
+            stack.insert_below("move_px", Params::new());
+        });
+        assert_eq!(still.pixel(0, 0), [9, 8, 7, 255]);
+
+        let by_percent = run(
+            Image::from_rgba8(4, 2, [4, 0, 0, 255].repeat(8)).unwrap(),
+            |stack| {
+                let mut params = Params::new();
+                params.insert("dx", json!(50));
+                params.insert("dy", json!(0));
+                stack.insert_below("move_pct", params);
+            },
+        );
+        assert_eq!(by_percent.pixel(0, 0), [0, 0, 0, 0]);
+        assert_eq!(by_percent.pixel(2, 0), [4, 0, 0, 255]);
     }
 
     #[test]

@@ -277,6 +277,44 @@ impl Image {
         Ok(self.derived(width, height, buf))
     }
 
+    /// Copy pixels to a new canvas. `src_at` maps a destination pixel to a source
+    /// pixel. `None`, and any source coordinate outside the image, becomes transparent.
+    #[must_use]
+    pub fn remap(
+        &self,
+        width: u32,
+        height: u32,
+        src_at: impl Fn(u32, u32) -> Option<(u32, u32)>,
+    ) -> Self {
+        let buf = match self.buf.as_ref() {
+            Buffer::U8(pixels) => Buffer::U8(remap_channels(
+                pixels,
+                self.width,
+                self.height,
+                width,
+                height,
+                &src_at,
+            )),
+            Buffer::U16(pixels) => Buffer::U16(remap_channels(
+                pixels,
+                self.width,
+                self.height,
+                width,
+                height,
+                &src_at,
+            )),
+            Buffer::F32(pixels) => Buffer::F32(remap_channels(
+                pixels,
+                self.width,
+                self.height,
+                width,
+                height,
+                &src_at,
+            )),
+        };
+        self.derived(width, height, buf)
+    }
+
     /// Mirror the image without changing the channel depth.
     #[must_use]
     pub fn flipped(&self, horizontal: bool) -> Self {
@@ -312,6 +350,34 @@ fn crop_slice<T: Copy>(src: &[T], stride: usize, rect: (usize, usize, usize, usi
     for row in y0..y0 + height {
         let start = (row * stride + x0) * 4;
         out.extend_from_slice(&src[start..start + width * 4]);
+    }
+    out
+}
+
+fn remap_channels<T: Copy + Default>(
+    src: &[T],
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+    src_at: &impl Fn(u32, u32) -> Option<(u32, u32)>,
+) -> Vec<T> {
+    let mut out = vec![
+        T::default();
+        usize::try_from(dst_w).unwrap_or(0) * usize::try_from(dst_h).unwrap_or(0) * 4
+    ];
+    for y in 0..dst_h {
+        for x in 0..dst_w {
+            let Some((sx, sy)) = src_at(x, y) else {
+                continue;
+            };
+            if sx >= src_w || sy >= src_h {
+                continue;
+            }
+            let from = ((sy * src_w + sx) * 4) as usize;
+            let to = ((y * dst_w + x) * 4) as usize;
+            out[to..to + 4].copy_from_slice(&src[from..from + 4]);
+        }
     }
     out
 }

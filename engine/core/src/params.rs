@@ -347,9 +347,11 @@ pub fn scale_pixel_params(params: &[Param], values: &Params, scale: f64) -> Para
             continue;
         };
         let scaled = match (&param.ty, value) {
-            (ParamType::Int { .. }, Value::Number(number)) => number
-                .as_f64()
-                .map(|v| Value::from(((v * scale).round() as i64).max(1))),
+            (ParamType::Int { min, .. }, Value::Number(number)) => number.as_f64().map(|v| {
+                let scaled = (v * scale).round() as i64;
+                // Sizes stay at least 1 px. Offsets (a negative minimum) keep their sign.
+                Value::from(if *min < 0 { scaled } else { scaled.max(1) })
+            }),
             (ParamType::Float { .. }, Value::Number(number)) => {
                 number.as_f64().map(|v| Value::from(v * scale))
             }
@@ -797,18 +799,28 @@ mod tests {
             Param::percent("percent")
                 .default_num(100.0)
                 .limit(1.0, 1000.0),
+            Param::int("dx")
+                .default_int(0)
+                .limit(-100_000.0, 100_000.0)
+                .pixels(),
         ];
         let mut values = Params::new();
         values.insert("width", serde_json::json!(800));
         values.insert("height", serde_json::json!(1));
         values.insert("rect", serde_json::json!([10, 20, 0, 5]));
         values.insert("percent", serde_json::json!(50));
+        values.insert("dx", serde_json::json!(-10));
         let scaled = scale_pixel_params(&params, &values, 0.5);
         assert_eq!(scaled.get("width"), Some(&serde_json::json!(400)));
         assert_eq!(
             scaled.get("height"),
             Some(&serde_json::json!(1)),
             "never below 1"
+        );
+        assert_eq!(
+            scaled.get("dx"),
+            Some(&serde_json::json!(-5)),
+            "offsets keep their sign"
         );
         assert_eq!(
             scaled.get("rect"),

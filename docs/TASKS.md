@@ -22,7 +22,7 @@ Parallel work: after M1, M2, M4 and M5 can proceed in parallel, as can the UI tr
 | M2 Stack model | T-2.1 to T-2.5 | todo |
 | M3 Pipeline | T-3.1 to T-3.5 | todo |
 | M4 Image I/O and output | T-4.1 to T-4.7 | todo |
-| M5 Native operations | T-5.1 to T-5.10 | todo |
+| M5 Native operations | T-5.10 done; T-5.1 doing (quarter turns and move); T-5.2 to T-5.9 todo | doing |
 | M6 Optional backends | T-6.1 to T-6.5 | todo |
 | M7 Batch | T-7.1 to T-7.6 | todo |
 | M8 Command line | T-8.1 to T-8.2 | todo |
@@ -256,6 +256,7 @@ Parallel work: after M1, M2, M4 and M5 can proceed in parallel, as can the UI tr
 Every operation task follows the template in SPEC 8.3 and the rules in SPEC section 6. In the tables, "Accept" lists additions to the template. Ids use `_px`, `_pct` and similar suffixes for variants.
 
 ### T-5.1 Geometry (Needs: T-1.4, T-3.1)
+- **Status**: doing. Landed besides the first-slice resize, crop, and flip: `rot_90cw`, `rot_90ccw`, `rot_180`, `move_px`, `move_pct`. The rest of this table is still open.
 
 | Operation (ids) | Accept |
 | --- | --- |
@@ -365,6 +366,7 @@ All of these accept the optional `Mask` input and pass the "no mask" and "half m
 - **Tests**: CI check.
 
 ### T-5.10 Operation conformance suite
+- **Status**: done
 - **Needs**: T-1.4
 - **Do**: A test that iterates the whole registry and runs the SPEC 8.3 template items 1, 3 and 7 automatically, so a new operation is tested by default.
 - **Accept**: Adding an operation with a panic on a 1×1 image fails CI without the author writing that test.
@@ -681,6 +683,6 @@ Version 1.0 ships when all of these hold:
 1. M0, then M1 in parallel with fixtures.
 2. M2 (stack, flow) and M4 (I/O) in parallel, then M3 (pipeline).
 3. First vertical slice: Resize, Crop, Flip, Set name, Set format, Save, run through the CLI on a folder (end of M3, M4, T-7.2, T-8.1). Landed: `bedabelizer run --stack <file.bdstack> --in <dir> --out <dir>` processes a folder. Milestone rows above stay open where property tests, goldens, every format, the preview cache, and the rest of the catalog are still outstanding.
-4. M5 categories in parallel by area, with the conformance suite (T-5.10) in place first.
+4. M5 categories in parallel by area, with the conformance suite (T-5.10) in place first. Landed: the suite runs on the registry, and geometry has quarter turns and move.
 5. M9 bridge, then the UI tracks in parallel: stack list and catalog (T-10.2 to T-10.6), options and editors (T-10.7 to T-10.10), preview (T-10.12, T-10.14), batch (T-10.15).
 6. M6 optional backends, M11, M12.
