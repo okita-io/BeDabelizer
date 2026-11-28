@@ -4,6 +4,7 @@
 //! This crate has no UI dependency.
 
 pub mod batch;
+pub mod cancel;
 pub mod error;
 pub mod image;
 pub mod io;
@@ -11,12 +12,14 @@ pub mod ops;
 pub mod output;
 pub mod params;
 pub mod pipeline;
+pub mod preview;
 pub mod registry;
 pub mod settings;
 pub mod stack;
 pub mod value;
 
-pub use batch::{BatchRequest, Report, run_batch};
+pub use batch::{BatchControl, BatchRequest, Report, run_batch, run_batch_with};
+pub use cancel::CancelToken;
 pub use error::{EngineError, ErrorCode, Result};
 pub use image::Image;
 pub use ops::builtin_registry;

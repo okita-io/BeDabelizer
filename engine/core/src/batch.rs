@@ -1,7 +1,8 @@
 //! Discover images in a folder and run the stack on each one.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 use serde::Serialize;
@@ -36,6 +37,8 @@ pub enum FileStatus {
     SkippedUnreadable,
     SkippedByRule,
     Failed,
+    /// The run was cancelled before this file started.
+    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,6 +54,42 @@ pub struct FileReport {
 pub struct Report {
     pub files: Vec<FileReport>,
     pub dry_run: bool,
+    pub cancelled: bool,
+}
+
+/// Shared handle for watching and stopping a running batch. Share it between the
+/// thread that runs the batch and the thread that reports progress or cancels.
+#[derive(Debug, Default)]
+pub struct BatchControl {
+    cancel: AtomicBool,
+    total: AtomicUsize,
+    done: AtomicUsize,
+}
+
+impl BatchControl {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Stop starting new files. Files already being written finish.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+
+    /// Files finished (including cancelled ones) and the total for this run.
+    #[must_use]
+    pub fn progress(&self) -> (usize, usize) {
+        (
+            self.done.load(Ordering::SeqCst),
+            self.total.load(Ordering::SeqCst),
+        )
+    }
 }
 
 impl Report {
@@ -85,6 +124,14 @@ impl Report {
             .count()
     }
 
+    #[must_use]
+    pub fn cancelled_files(&self) -> usize {
+        self.files
+            .iter()
+            .filter(|file| file.status == FileStatus::Cancelled)
+            .count()
+    }
+
     pub fn to_json(&self) -> Result<String> {
         serde_json::to_string_pretty(self)
             .map_err(|err| EngineError::new(ErrorCode::Io, err.to_string()))
@@ -99,6 +146,9 @@ impl Report {
         lines.push(format!("written: {}", self.written()));
         lines.push(format!("skipped: {}", self.skipped()));
         lines.push(format!("failed: {}", self.failed()));
+        if self.cancelled {
+            lines.push(format!("cancelled: {} not started", self.cancelled_files()));
+        }
         let mut files = self.files.clone();
         files.sort_by_key(|file| file.status != FileStatus::Failed);
         for file in files {
@@ -130,6 +180,11 @@ struct Candidate {
 
 /// Run `stack` on every readable image in `input`, writing into `output`.
 pub fn run_batch(request: &BatchRequest) -> Result<Report> {
+    run_batch_with(request, &BatchControl::new())
+}
+
+/// Like `run_batch`, with a handle to read progress and to cancel.
+pub fn run_batch_with(request: &BatchRequest, control: &BatchControl) -> Result<Report> {
     let registry = builtin_registry();
     let backends = Backends::native_only();
     let alerts = request.stack.alerts(&registry, &backends);
@@ -163,6 +218,9 @@ pub fn run_batch(request: &BatchRequest) -> Result<Report> {
         let saves = plan_saves(&request.stack, &registry, candidate, &output, &planned)?;
         planned.push(saves);
     }
+    resolve_overwrites(&mut planned);
+    control.total.store(candidates.len(), Ordering::SeqCst);
+    control.done.store(0, Ordering::SeqCst);
     if request.dry_run {
         let mut files = unreadable;
         for (candidate, saves) in candidates.iter().zip(planned) {
@@ -171,6 +229,7 @@ pub fn run_batch(request: &BatchRequest) -> Result<Report> {
         return Ok(Report {
             files,
             dry_run: true,
+            cancelled: false,
         });
     }
     let jobs = request.settings.job_count().max(1);
@@ -187,9 +246,20 @@ pub fn run_batch(request: &BatchRequest) -> Result<Report> {
             .par_iter()
             .zip(planned.par_iter())
             .map(|(candidate, saves)| {
+                if control.is_cancelled() {
+                    control.done.fetch_add(1, Ordering::SeqCst);
+                    return FileReport {
+                        source: candidate.path.clone(),
+                        status: FileStatus::Cancelled,
+                        outputs: Vec::new(),
+                        message: Some("the run was cancelled before this file started".to_owned()),
+                        code: Some(ErrorCode::Cancelled.as_str().to_owned()),
+                    };
+                }
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     process_one(candidate, stack, &registry, settings, saves)
                 }));
+                control.done.fetch_add(1, Ordering::SeqCst);
                 match outcome {
                     Ok(report) => report,
                     Err(_) => FileReport {
@@ -207,26 +277,62 @@ pub fn run_batch(request: &BatchRequest) -> Result<Report> {
     Ok(Report {
         files: unreadable,
         dry_run: false,
+        cancelled: control.is_cancelled(),
     })
 }
 
-fn report_from_plan(source: &Path, saves: &[PlannedSave]) -> FileReport {
-    let wrote = saves.iter().any(|save| save.action == SaveAction::Write);
-    let skipped = saves
-        .iter()
-        .any(|save| save.action == SaveAction::SkipExists);
-    let status = if wrote || saves.is_empty() {
+/// When several files in one run map to the same output path under the overwrite
+/// policy, the file that comes last in discovery order keeps the path. Earlier files are
+/// marked superseded instead of racing each other on separate threads.
+fn resolve_overwrites(planned: &mut [Vec<PlannedSave>]) {
+    let mut last_writer: HashMap<PathBuf, usize> = HashMap::new();
+    for (file, saves) in planned.iter().enumerate() {
+        for save in saves.iter().filter(|save| save.action == SaveAction::Write) {
+            last_writer.insert(save.path.clone(), file);
+        }
+    }
+    for (file, saves) in planned.iter_mut().enumerate() {
+        for save in saves.iter_mut() {
+            if save.action == SaveAction::Write && last_writer.get(&save.path) != Some(&file) {
+                save.action = SaveAction::SkipSuperseded;
+            }
+        }
+    }
+}
+
+fn status_of(actions: impl Iterator<Item = SaveAction> + Clone) -> FileStatus {
+    if actions.clone().any(|action| action == SaveAction::Write) {
         FileStatus::Written
-    } else if skipped {
+    } else if actions
+        .into_iter()
+        .any(|action| matches!(action, SaveAction::SkipExists | SaveAction::SkipSuperseded))
+    {
         FileStatus::SkippedExists
     } else {
         FileStatus::Written
-    };
+    }
+}
+
+fn skip_message(actions: impl Iterator<Item = SaveAction> + Clone) -> Option<String> {
+    if actions.clone().any(|action| action == SaveAction::Write) {
+        return None;
+    }
+    if actions
+        .clone()
+        .any(|action| action == SaveAction::SkipSuperseded)
+    {
+        return Some("a later file with the same output name replaces this one".to_owned());
+    }
+    None
+}
+
+fn report_from_plan(source: &Path, saves: &[PlannedSave]) -> FileReport {
+    let actions = saves.iter().map(|save| save.action);
     FileReport {
         source: source.to_path_buf(),
-        status,
+        status: status_of(actions.clone()),
         outputs: saves.iter().map(|save| save.path.clone()).collect(),
-        message: None,
+        message: skip_message(actions),
         code: None,
     }
 }
@@ -273,26 +379,12 @@ fn process_one(
         None,
     ) {
         Ok(result) => {
-            let wrote = result
-                .saves
-                .iter()
-                .any(|save| save.action == SaveAction::Write);
-            let skipped = result
-                .saves
-                .iter()
-                .any(|save| save.action == SaveAction::SkipExists);
-            let status = if wrote {
-                FileStatus::Written
-            } else if skipped {
-                FileStatus::SkippedExists
-            } else {
-                FileStatus::Written
-            };
+            let actions = result.saves.iter().map(|save| save.action);
             FileReport {
                 source: candidate.path.clone(),
-                status,
+                status: status_of(actions.clone()),
+                message: skip_message(actions),
                 outputs: result.saves.into_iter().map(|save| save.path).collect(),
-                message: None,
                 code: None,
             }
         }
@@ -727,5 +819,195 @@ mod tests {
         assert_eq!((image.width(), image.height()), (1, 1));
         assert_eq!(image.pixel(0, 0)[0], 200);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("bedabelizer-batch-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("in")).unwrap();
+        root
+    }
+
+    fn write_image(path: &Path, rgb: [u8; 3], format: OutputFormat) {
+        let image = Image::from_rgba8(2, 2, [rgb[0], rgb[1], rgb[2], 255].repeat(4)).unwrap();
+        let state = FormatState {
+            format,
+            quality: 90,
+            lossless: false,
+            background: Rgba::new(255, 255, 255, 255),
+        };
+        std::fs::write(path, crate::io::encode(&image, &state).unwrap()).unwrap();
+    }
+
+    fn png_stack(policy: &str) -> Stack {
+        Stack::from_json(&format!(
+            r#"{{"version":1,"lines":[
+              {{"id":"m","fn":"set_format","params":{{"format":"png"}}}},
+              {{"id":"s","fn":"save","params":{{"if_exists":"{policy}"}}}}]}}"#
+        ))
+        .unwrap()
+    }
+
+    fn request(root: &Path, stack: Stack, jobs: usize) -> BatchRequest {
+        BatchRequest {
+            stack,
+            input: root.join("in"),
+            output: root.join("out"),
+            settings: Settings {
+                jobs: Some(jobs),
+                ..Settings::default()
+            },
+            recursive: false,
+            dry_run: false,
+            allow_no_save: false,
+        }
+    }
+
+    #[test]
+    fn overwrite_with_colliding_names_is_deterministic_and_the_last_file_wins() {
+        // a.bmp sorts before a.png, and both become a.png.
+        for jobs in [1, 8] {
+            let root = scratch(&format!("overwrite-{jobs}"));
+            write_image(&root.join("in/a.bmp"), [200, 0, 0], OutputFormat::Bmp);
+            write_image(&root.join("in/a.png"), [0, 0, 200], OutputFormat::Png);
+            let report = run_batch(&request(&root, png_stack("overwrite"), jobs)).unwrap();
+            assert_eq!(report.failed(), 0);
+            assert_eq!(report.written(), 1, "{}", report.to_text());
+            assert_eq!(report.skipped(), 1, "{}", report.to_text());
+            let (image, _) = decode(&root.join("out/a.png"), &Settings::default()).unwrap();
+            assert_eq!(image.pixel(0, 0)[2], 200, "the later file must win");
+            let first = report
+                .files
+                .iter()
+                .find(|file| file.source.ends_with("a.bmp"))
+                .unwrap();
+            assert_eq!(first.status, FileStatus::SkippedExists);
+            assert!(first.message.as_deref().unwrap().contains("later file"));
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn dry_run_reports_the_same_superseded_file() {
+        let root = scratch("dry-overwrite");
+        write_image(&root.join("in/a.bmp"), [200, 0, 0], OutputFormat::Bmp);
+        write_image(&root.join("in/a.png"), [0, 0, 200], OutputFormat::Png);
+        let mut req = request(&root, png_stack("overwrite"), 2);
+        req.dry_run = true;
+        let report = run_batch(&req).unwrap();
+        assert_eq!(report.written(), 1);
+        assert_eq!(report.skipped(), 1);
+        assert!(!root.join("out/a.png").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cancel_before_start_writes_nothing_and_reports_every_file() {
+        let root = scratch("cancel");
+        for name in ["a", "b", "c"] {
+            write_image(
+                &root.join(format!("in/{name}.png")),
+                [1, 2, 3],
+                OutputFormat::Png,
+            );
+        }
+        let control = BatchControl::new();
+        control.cancel();
+        let report = run_batch_with(&request(&root, png_stack("skip"), 2), &control).unwrap();
+        assert!(report.cancelled);
+        assert_eq!(report.cancelled_files(), 3);
+        assert_eq!(report.written(), 0);
+        assert!(
+            std::fs::read_dir(root.join("out"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
+        assert_eq!(control.progress(), (3, 3));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn progress_reaches_the_total_on_a_normal_run() {
+        let root = scratch("progress");
+        for name in ["a", "b"] {
+            write_image(
+                &root.join(format!("in/{name}.png")),
+                [1, 2, 3],
+                OutputFormat::Png,
+            );
+        }
+        let control = BatchControl::new();
+        let report = run_batch_with(&request(&root, png_stack("skip"), 2), &control).unwrap();
+        assert!(!report.cancelled);
+        assert_eq!(report.written(), 2);
+        assert_eq!(control.progress(), (2, 2));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_sixteen_bit_png_survives_a_save_only_stack() {
+        let root = scratch("deep");
+        let image =
+            Image::from_rgba16(2, 1, vec![0, 0, 0, 65535, 40000, 40000, 40000, 65535]).unwrap();
+        let state = FormatState {
+            format: OutputFormat::Png,
+            quality: 90,
+            lossless: false,
+            background: Rgba::new(255, 255, 255, 255),
+        };
+        std::fs::write(
+            root.join("in/deep.png"),
+            crate::io::encode(&image, &state).unwrap(),
+        )
+        .unwrap();
+        let stack = Stack::from_json(
+            r#"{"version":1,"lines":[
+              {"id":"f","fn":"flip_h"},
+              {"id":"c","fn":"crop_px","params":{"rect":[0,0,2,1]}},
+              {"id":"s","fn":"save","params":{"if_exists":"overwrite"}}]}"#,
+        )
+        .unwrap();
+        let report = run_batch(&request(&root, stack, 1)).unwrap();
+        assert_eq!(report.failed(), 0, "{}", report.to_text());
+        let (out, _) = decode(&root.join("out/deep.png"), &Settings::default()).unwrap();
+        assert!(out.is_rgba16());
+        assert_eq!(out.to_rgba16_vec()[..4], [40000, 40000, 40000, 65535]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn metadata_is_kept_through_edits_by_default_and_stripped_on_request() {
+        let mut tagged = Image::from_rgba8(4, 4, [10, 20, 30, 255].repeat(16)).unwrap();
+        tagged.metadata.icc = Some(b"profile-bytes".to_vec());
+        tagged.metadata.exif = Some(b"MM\0*\0\0\0\x08\0\0\0\0\0\0".to_vec());
+        let state = FormatState {
+            format: OutputFormat::Png,
+            quality: 90,
+            lossless: false,
+            background: Rgba::new(255, 255, 255, 255),
+        };
+        for (policy, expect_kept) in [("keep", true), ("strip", false)] {
+            let root = scratch(&format!("metadata-{policy}"));
+            std::fs::write(
+                root.join("in/m.png"),
+                crate::io::encode(&tagged, &state).unwrap(),
+            )
+            .unwrap();
+            let stack = Stack::from_json(&format!(
+                r#"{{"version":1,"lines":[
+                  {{"id":"r","fn":"resize_pct","params":{{"percent":50,"filter":"nearest"}}}},
+                  {{"id":"s","fn":"save","params":{{"if_exists":"overwrite","metadata":"{policy}"}}}}]}}"#
+            ))
+            .unwrap();
+            let report = run_batch(&request(&root, stack, 1)).unwrap();
+            assert_eq!(report.failed(), 0, "{}", report.to_text());
+            let (out, _) = decode(&root.join("out/m.png"), &Settings::default()).unwrap();
+            assert_eq!((out.width(), out.height()), (2, 2));
+            assert_eq!(out.metadata.icc.is_some(), expect_kept, "{policy}: ICC");
+            assert_eq!(out.metadata.exif.is_some(), expect_kept, "{policy}: EXIF");
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 }

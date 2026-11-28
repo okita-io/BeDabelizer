@@ -16,6 +16,8 @@ pub struct Param {
     pub ty: ParamType,
     pub required: bool,
     pub help: &'static str,
+    /// The value is measured in source pixels, so a proxy render scales it.
+    pub pixels: bool,
 }
 
 /// The sixteen parameter types from the specification.
@@ -223,7 +225,16 @@ impl Param {
             ty,
             required: false,
             help: "",
+            pixels: false,
         }
+    }
+
+    /// Mark this parameter as a pixel measurement. Proxy previews scale it by the same
+    /// factor as the image, so a 500 px crop on a half-size proxy becomes 250 px.
+    #[must_use]
+    pub fn pixels(mut self) -> Self {
+        self.pixels = true;
+        self
     }
 
     #[must_use]
@@ -321,6 +332,54 @@ impl Param {
             } => json!({"family": family, "size": size, "weight": weight}),
         }
     }
+}
+
+/// Copy `values` with every pixel parameter multiplied by `scale`. Integers round and
+/// stay at least 1. Rect and Size keep a width and height of at least 1.
+#[must_use]
+pub fn scale_pixel_params(params: &[Param], values: &Params, scale: f64) -> Params {
+    let mut out = values.clone();
+    if (scale - 1.0).abs() < f64::EPSILON {
+        return out;
+    }
+    for param in params.iter().filter(|param| param.pixels) {
+        let Some(value) = values.get(param.key) else {
+            continue;
+        };
+        let scaled = match (&param.ty, value) {
+            (ParamType::Int { .. }, Value::Number(number)) => number
+                .as_f64()
+                .map(|v| Value::from(((v * scale).round() as i64).max(1))),
+            (ParamType::Float { .. }, Value::Number(number)) => {
+                number.as_f64().map(|v| Value::from(v * scale))
+            }
+            (
+                ParamType::Rect { .. } | ParamType::Size { .. } | ParamType::Point { .. },
+                Value::Array(items),
+            ) => {
+                let is_extent = !matches!(param.ty, ParamType::Point { .. });
+                let scaled: Vec<Value> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| {
+                        let v = item.as_f64().unwrap_or(0.0) * scale;
+                        let size_slot = match param.ty {
+                            ParamType::Rect { .. } => index >= 2,
+                            _ => is_extent,
+                        };
+                        let rounded = v.round();
+                        Value::from(if size_slot { rounded.max(1.0) } else { rounded })
+                    })
+                    .collect();
+                Some(Value::Array(scaled))
+            }
+            _ => None,
+        };
+        if let Some(scaled) = scaled {
+            out.insert(param.key, scaled);
+        }
+    }
+    out
 }
 
 /// Parameter values as stored on a stack line. JSON object, stable key order.
@@ -721,5 +780,41 @@ mod tests {
             assert_eq!(err.code, crate::error::ErrorCode::ParamInvalid);
             assert!(err.message.contains(param.key), "{}", err.message);
         }
+    }
+
+    #[test]
+    fn pixel_params_scale_with_a_proxy_and_other_params_do_not() {
+        let params = vec![
+            Param::int("width")
+                .default_int(1)
+                .limit(1.0, 1.0e5)
+                .pixels(),
+            Param::int("height")
+                .default_int(1)
+                .limit(1.0, 1.0e5)
+                .pixels(),
+            Param::rect("rect", [0.0, 0.0, 100.0, 100.0]).pixels(),
+            Param::percent("percent")
+                .default_num(100.0)
+                .limit(1.0, 1000.0),
+        ];
+        let mut values = Params::new();
+        values.insert("width", serde_json::json!(800));
+        values.insert("height", serde_json::json!(1));
+        values.insert("rect", serde_json::json!([10, 20, 0, 5]));
+        values.insert("percent", serde_json::json!(50));
+        let scaled = scale_pixel_params(&params, &values, 0.5);
+        assert_eq!(scaled.get("width"), Some(&serde_json::json!(400)));
+        assert_eq!(
+            scaled.get("height"),
+            Some(&serde_json::json!(1)),
+            "never below 1"
+        );
+        assert_eq!(
+            scaled.get("rect"),
+            Some(&serde_json::json!([5.0, 10.0, 1.0, 3.0]))
+        );
+        assert_eq!(scaled.get("percent"), Some(&serde_json::json!(50)));
+        assert_eq!(scale_pixel_params(&params, &values, 1.0), values);
     }
 }

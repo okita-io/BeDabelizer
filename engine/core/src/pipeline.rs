@@ -3,10 +3,14 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use crate::cancel::CancelToken;
 use crate::error::Result;
 use crate::image::Image;
 use crate::output::OutputState;
-use crate::params::{Params, read_bool, read_color, read_f64, read_i64, read_numbers, read_string};
+use crate::params::{
+    Params, read_bool, read_color, read_f64, read_i64, read_numbers, read_string,
+    scale_pixel_params,
+};
 use crate::registry::{Backends, OpSpec, Registry};
 use crate::settings::Settings;
 use crate::stack::Stack;
@@ -22,7 +26,10 @@ pub struct PlannedSave {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveAction {
     Write,
+    /// The target already exists and the policy says skip.
     SkipExists,
+    /// A later file in the same run writes this path, and the policy says overwrite.
+    SkipSuperseded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,32 +111,37 @@ pub struct RunResult {
     pub saves: Vec<SaveRecord>,
 }
 
-/// Apply every enabled, alert-free line. Lines with alerts are skipped.
+/// Values lines have produced so far, by line id then slot name.
+pub type Produced = BTreeMap<String, BTreeMap<String, Value>>;
+
+/// Everything `run_lines` reads and updates while it walks the stack.
+pub(crate) struct RunState<'a> {
+    pub image: &'a mut Image,
+    pub produced: &'a mut Produced,
+    pub output: &'a mut OutputState,
+    pub saves: &'a mut Vec<SaveRecord>,
+}
+
+/// Run the lines in `range` in order. Disabled lines and lines in `alerted` are skipped.
+/// `after_line` sees the image and produced values after each line that ran.
 #[allow(clippy::too_many_arguments)]
-pub fn execute(
+pub(crate) fn run_lines(
     stack: &Stack,
     registry: &Registry,
-    backends: &Backends,
-    mut image: Image,
+    alerted: &std::collections::HashSet<String>,
+    state: &mut RunState<'_>,
     source: &SourceInfo,
     settings: &Settings,
-    plans: Vec<PlannedSave>,
+    plans: &mut std::vec::IntoIter<PlannedSave>,
     write: bool,
-    through: Option<usize>,
-) -> Result<RunResult> {
-    let alerted: std::collections::HashSet<String> = stack
-        .alerts(registry, backends)
-        .into_iter()
-        .map(|alert| alert.line_id)
-        .collect();
-    let mut output = OutputState::default();
-    let mut plans = plans.into_iter();
-    let mut produced: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
-    let mut saves = Vec::new();
-    for (index, line) in stack.lines().iter().enumerate() {
-        if through.is_some_and(|stop| index > stop) {
-            break;
-        }
+    range: std::ops::Range<usize>,
+    scale: f64,
+    cancel: &CancelToken,
+    after_line: &mut dyn FnMut(usize, &Image, &Produced),
+) -> Result<()> {
+    for index in range {
+        cancel.check()?;
+        let line = &stack.lines()[index];
         if !line.enabled || alerted.contains(&line.id) {
             continue;
         }
@@ -144,7 +156,7 @@ pub fn execute(
         for slot in &spec.inputs {
             if let Some(value) = stack.bound_value(
                 registry,
-                &produced,
+                state.produced,
                 index,
                 slot.name,
                 slot.ty,
@@ -158,12 +170,13 @@ pub fn execute(
         } else {
             None
         };
+        let scaled = scale_pixel_params(&spec.params, &line.params, scale);
         let mut ctx = Ctx {
-            image: &mut image,
-            params: &line.params,
+            image: state.image,
+            params: &scaled,
             spec: &spec,
             inputs,
-            output: &mut output,
+            output: state.output,
             source,
             settings,
             plan,
@@ -173,11 +186,67 @@ pub fn execute(
         };
         op.run(&mut ctx)?;
         if !ctx.produced.is_empty() {
-            produced.insert(line.id.clone(), ctx.produced);
+            state.produced.insert(line.id.clone(), ctx.produced);
         }
         if let Some(saved) = ctx.saved {
-            saves.push(saved);
+            state.saves.push(saved);
         }
+        after_line(index, state.image, state.produced);
     }
+    Ok(())
+}
+
+/// Ids of enabled lines that cannot run.
+pub(crate) fn alerted_ids(
+    stack: &Stack,
+    registry: &Registry,
+    backends: &Backends,
+) -> std::collections::HashSet<String> {
+    stack
+        .alerts(registry, backends)
+        .into_iter()
+        .map(|alert| alert.line_id)
+        .collect()
+}
+
+/// Apply every enabled, alert-free line. Lines with alerts are skipped.
+#[allow(clippy::too_many_arguments)]
+pub fn execute(
+    stack: &Stack,
+    registry: &Registry,
+    backends: &Backends,
+    mut image: Image,
+    source: &SourceInfo,
+    settings: &Settings,
+    plans: Vec<PlannedSave>,
+    write: bool,
+    through: Option<usize>,
+) -> Result<RunResult> {
+    let alerted = alerted_ids(stack, registry, backends);
+    let mut output = OutputState::default();
+    let mut produced = Produced::new();
+    let mut saves = Vec::new();
+    let end = through.map_or(stack.lines().len(), |stop| {
+        (stop + 1).min(stack.lines().len())
+    });
+    run_lines(
+        stack,
+        registry,
+        &alerted,
+        &mut RunState {
+            image: &mut image,
+            produced: &mut produced,
+            output: &mut output,
+            saves: &mut saves,
+        },
+        source,
+        settings,
+        &mut plans.into_iter(),
+        write,
+        0..end,
+        1.0,
+        &CancelToken::new(),
+        &mut |_, _, _| {},
+    )?;
     Ok(RunResult { image, saves })
 }

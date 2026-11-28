@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -28,6 +29,9 @@ class _HomePageState extends State<HomePage> {
   bool _dryRun = false;
   bool _busy = false;
   double _stackFraction = 0.34;
+  bool _batchRunning = false;
+  String? _batchProgress;
+  Timer? _progressTimer;
 
   @override
   void initState() {
@@ -57,6 +61,10 @@ class _HomePageState extends State<HomePage> {
         return response;
       }
       if (response['ok'] != true) {
+        // A preview the engine cancelled because a newer request or an edit replaced it.
+        if (response['code'] == 'E_CANCELLED') {
+          return null;
+        }
         setState(() => _banner = response['message'] as String? ?? 'The engine call failed.');
         return null;
       }
@@ -76,30 +84,55 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  /// Newest preview request. A reply for an older one is dropped.
+  int _previewSeq = 0;
+
+  /// Show a quick proxy render now. The full-resolution render follows once edits settle.
   Future<void> _loadPreview() async {
-    final response = await _call({'op': 'preview'});
-    final preview = response?['preview'];
+    final seq = ++_previewSeq;
+    final response = await _call({'op': 'preview', 'quality': 'proxy'});
+    await _finishPreview(seq, response);
+  }
+
+  Future<void> _finishPreview(int seq, Map<String, dynamic>? response) async {
+    if (seq != _previewSeq || !mounted || response == null) {
+      // Cancelled, replaced by a newer request, or failed with a banner already shown.
+      return;
+    }
+    final preview = response['preview'];
     if (preview is! Map<String, dynamic>) {
-      if (mounted) {
-        setState(() {
-          _preview = null;
-          _previewLabel = null;
-        });
-      }
+      setState(() {
+        _preview = null;
+        _previewLabel = null;
+      });
       return;
     }
-    final png = preview['png'];
-    if (png is! String || !mounted) {
+    _applyPreview(preview);
+    if (preview['proxy'] == true) {
+      unawaited(_settleFull(seq));
+    }
+  }
+
+  /// Replace a proxy preview with the full-resolution one after a short pause. Any new
+  /// request or edit in between cancels it.
+  Future<void> _settleFull(int seq) async {
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (seq != _previewSeq || !mounted) {
       return;
     }
-    setState(() {
-      _preview = base64Decode(png);
-      _previewLabel =
-          '${preview['width']}×${preview['height']} from ${preview['source_width']}×${preview['source_height']}';
-    });
+    final response = await _call({'op': 'preview', 'quality': 'full'});
+    if (seq != _previewSeq || !mounted) {
+      return;
+    }
+    final preview = response?['preview'];
+    if (preview is Map<String, dynamic>) {
+      _applyPreview(preview);
+    }
   }
 
   Future<void> _mutate(Map<String, dynamic> request) async {
+    // Any edit makes a preview that is still on its way stale.
+    _previewSeq++;
     setState(() => _busy = true);
     final response = await _call(request);
     if (response != null && _state['image'] != null) {
@@ -142,8 +175,9 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     setState(() => _busy = true);
-    final response = await _call({'op': 'open_image', 'path': path});
-    _applyPreview(response?['preview']);
+    final seq = ++_previewSeq;
+    final response = await _call({'op': 'open_image', 'path': path, 'quality': 'proxy'});
+    await _finishPreview(seq, response);
     if (mounted) {
       setState(() => _busy = false);
     }
@@ -161,12 +195,7 @@ class _HomePageState extends State<HomePage> {
     if (file == null) {
       return;
     }
-    setState(() => _busy = true);
-    final response = await _call({'op': 'open_image', 'path': file.path});
-    _applyPreview(response?['preview']);
-    if (mounted) {
-      setState(() => _busy = false);
-    }
+    await _openImagePath(file.path);
   }
 
   void _applyPreview(Object? preview) {
@@ -223,12 +252,47 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  @override
+  void dispose() {
+    _progressTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Ask the engine how far the running batch is. The engine answers even while the
+  /// batch holds a worker, so the window stays responsive.
+  Future<void> _pollProgress() async {
+    try {
+      final response = await widget.engine.call({'op': 'batch_progress'});
+      final batch = response['batch'];
+      if (!mounted || !_batchRunning || batch is! Map<String, dynamic>) {
+        return;
+      }
+      setState(() => _batchProgress = '${batch['done']} of ${batch['total']} files');
+    } catch (_) {
+      // A missed poll only delays the counter.
+    }
+  }
+
+  Future<void> _cancelBatch() async {
+    try {
+      await widget.engine.call({'op': 'batch_cancel'});
+    } catch (_) {
+      // The run ends on its own if the cancel call is lost.
+    }
+  }
+
   Future<void> _run() async {
     final block = _runBlock();
     if (block != null || _input == null || _output == null) {
       return;
     }
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _batchRunning = true;
+      _batchProgress = 'Starting';
+    });
+    _progressTimer?.cancel();
+    _progressTimer = Timer.periodic(const Duration(milliseconds: 200), (_) => _pollProgress());
     final response = await _call({
       'op': 'batch',
       'input': _input,
@@ -236,8 +300,14 @@ class _HomePageState extends State<HomePage> {
       'recursive': _recursive,
       'dry_run': _dryRun,
     });
+    _progressTimer?.cancel();
+    _progressTimer = null;
     if (mounted) {
-      setState(() => _busy = false);
+      setState(() {
+        _busy = false;
+        _batchRunning = false;
+        _batchProgress = null;
+      });
     }
     final report = response?['report'];
     if (report is String && mounted) {
@@ -517,7 +587,14 @@ class _HomePageState extends State<HomePage> {
             onPressed: block == null && !_busy ? _run : null,
             child: Text(_dryRun ? 'Dry run' : 'Run'),
           ),
-          if (block != null) Text(block),
+          if (_batchRunning)
+            OutlinedButton(
+              key: const Key('cancel-batch'),
+              onPressed: _cancelBatch,
+              child: const Text('Cancel'),
+            ),
+          if (_batchRunning && _batchProgress != null) Text(_batchProgress!),
+          if (block != null && !_batchRunning) Text(block),
         ],
       ),
     );

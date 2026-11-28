@@ -1,7 +1,7 @@
 //! Native operations for the first batch: geometry plus name, format, and save.
 
 use image::imageops::FilterType;
-use image::{DynamicImage, RgbaImage};
+use image::{DynamicImage, ImageBuffer, RgbaImage};
 
 use crate::error::{EngineError, ErrorCode, Result};
 use crate::image::Image;
@@ -10,7 +10,7 @@ use crate::output::OutputFormat;
 use crate::params::Param;
 use crate::pipeline::{Ctx, Operation, SaveAction, SaveRecord};
 use crate::registry::{Backend, Category, OpSpec, Registry, Slot};
-use crate::settings::OobPolicy;
+use crate::settings::{OobPolicy, Settings};
 use crate::value::{Rgba, Value};
 
 pub fn register(registry: &mut Registry) -> Result<()> {
@@ -117,12 +117,14 @@ impl Operation for Resize {
                         Param::int("width")
                             .default_int(1)
                             .limit(1.0, 100_000.0)
+                            .pixels()
                             .label("Width"),
                     )
                     .param(
                         Param::int("height")
                             .default_int(1)
                             .limit(1.0, 100_000.0)
+                            .pixels()
                             .label("Height"),
                     );
             }
@@ -139,6 +141,7 @@ impl Operation for Resize {
                     Param::int("width")
                         .default_int(1)
                         .limit(1.0, 100_000.0)
+                        .pixels()
                         .label("Width"),
                 );
             }
@@ -147,6 +150,7 @@ impl Operation for Resize {
                     Param::int("height")
                         .default_int(1)
                         .limit(1.0, 100_000.0)
+                        .pixels()
                         .label("Height"),
                 );
             }
@@ -155,6 +159,7 @@ impl Operation for Resize {
                     Param::int("length")
                         .default_int(1)
                         .limit(1.0, 100_000.0)
+                        .pixels()
                         .label("Length"),
                 );
             }
@@ -176,10 +181,12 @@ impl Operation for Resize {
                 dim(ctx.i64("width")?),
                 dim(ctx.i64("height")?),
                 filter,
+                ctx.settings.max_pixels,
             )?;
             return Ok(());
         }
         let (width, height) = target_size(self.0, ctx)?;
+        check_pixels(width, height, ctx.settings)?;
         *ctx.image = resample(ctx.image, width, height, filter)?;
         Ok(())
     }
@@ -273,25 +280,59 @@ fn edge(src_w: u32, src_h: u32, length: u32, long: bool, allow_up: bool) -> (u32
 pub fn fit_long_edge(image: &Image, long_edge: u32) -> Result<Image> {
     let long = image.width().max(image.height());
     if long_edge == 0 || long <= long_edge {
-        return Ok(image.to_rgba8_image());
+        return Ok(image.clone());
     }
     let (width, height) = fit_within(image.width(), image.height(), long_edge, long_edge, false);
     resample(image, width, height, FilterType::Triangle)
 }
 
+/// Refuse an output that would be larger than the pixel cap before anything is allocated.
+fn check_pixels(width: u32, height: u32, settings: &Settings) -> Result<()> {
+    check_pixel_cap(width, height, settings.max_pixels)
+}
+
+fn check_pixel_cap(width: u32, height: u32, max_pixels: u64) -> Result<()> {
+    if u64::from(width) * u64::from(height) > max_pixels {
+        return Err(EngineError::new(
+            ErrorCode::TooLarge,
+            format!("{width}x{height} exceeds the {max_pixels} pixel cap"),
+        ));
+    }
+    Ok(())
+}
+
+/// Resample in premultiplied alpha so transparent pixels do not pull their color into
+/// the edge. 16-bit images stay 16-bit.
 fn resample(image: &Image, width: u32, height: u32, filter: FilterType) -> Result<Image> {
     if image.width() == width && image.height() == height {
-        return Ok(image.to_rgba8_image());
+        return Ok(image.clone());
     }
-    let buffer = image.to_rgba8_vec();
-    let rgba = RgbaImage::from_raw(image.width(), image.height(), buffer).ok_or_else(|| {
+    let mismatch = || {
         EngineError::new(
             ErrorCode::Encode,
             "pixel buffer does not match the image size",
         )
-    })?;
-    let scaled = DynamicImage::ImageRgba8(rgba).resize_exact(width, height, filter);
-    let mut out = Image::from_rgba8(width, height, scaled.into_rgba8().into_raw())?;
+    };
+    let mut out = if image.is_rgba16() {
+        let mut pixels = image.to_rgba16_vec();
+        crate::image::premultiply_u16(&mut pixels);
+        let buffer =
+            ImageBuffer::<image::Rgba<u16>, _>::from_raw(image.width(), image.height(), pixels)
+                .ok_or_else(mismatch)?;
+        let scaled = DynamicImage::ImageRgba16(buffer).resize_exact(width, height, filter);
+        let mut raw = scaled.into_rgba16().into_raw();
+        crate::image::unpremultiply_u16(&mut raw);
+        Image::from_rgba16(width, height, raw)?
+    } else {
+        let mut pixels = image.to_rgba8_vec();
+        crate::image::premultiply_u8(&mut pixels);
+        let buffer =
+            RgbaImage::from_raw(image.width(), image.height(), pixels).ok_or_else(mismatch)?;
+        let scaled = DynamicImage::ImageRgba8(buffer).resize_exact(width, height, filter);
+        let mut raw = scaled.into_rgba8().into_raw();
+        crate::image::unpremultiply_u8(&mut raw);
+        Image::from_rgba8(width, height, raw)?
+    };
     out.metadata = image.metadata.clone();
     Ok(out)
 }
@@ -318,18 +359,22 @@ impl Operation for Crop {
         } else {
             ("crop_px", "Crop (pixels)")
         };
-        geometry(id, name, "crop").param(Param::rect("rect", [0.0, 0.0, 100.0, 100.0]).label("Box"))
+        let mut rect = Param::rect("rect", [0.0, 0.0, 100.0, 100.0]).label("Box");
+        if !self.0 {
+            rect = rect.pixels();
+        }
+        geometry(id, name, "crop").param(rect)
     }
 
     fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
         let rect = ctx.numbers("rect", 4)?;
         let (x, y, w, h) = if self.0 {
-            (
-                pct(rect[0], ctx.image.width()),
-                pct(rect[1], ctx.image.height()),
-                pct(rect[2], ctx.image.width()).max(1),
-                pct(rect[3], ctx.image.height()).max(1),
-            )
+            // Round the edges, not the sizes, so x + w never lands a pixel past a
+            // box that ends exactly at 100 percent.
+            let (width, height) = (ctx.image.width(), ctx.image.height());
+            let (x0, x1) = (pct(rect[0], width), pct(rect[0] + rect[2], width));
+            let (y0, y1) = (pct(rect[1], height), pct(rect[1] + rect[3], height));
+            (x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))
         } else {
             (
                 rect[0].round() as i64,
@@ -382,17 +427,12 @@ fn crop_pixels(
     }
     let out_w = u32::try_from(x1 - x0).unwrap_or(1);
     let out_h = u32::try_from(y1 - y0).unwrap_or(1);
-    let src = image.to_rgba8_vec();
-    let mut dst = vec![0; (out_w * out_h * 4) as usize];
-    for row in 0..out_h {
-        let src_row = ((y0 as u32 + row) * image.width() + x0 as u32) as usize * 4;
-        let dst_row = (row * out_w) as usize * 4;
-        let bytes = (out_w * 4) as usize;
-        dst[dst_row..dst_row + bytes].copy_from_slice(&src[src_row..src_row + bytes]);
-    }
-    let mut out = Image::from_rgba8(out_w, out_h, dst)?;
-    out.metadata = image.metadata.clone();
-    Ok(out)
+    image.crop_region(
+        u32::try_from(x0).unwrap_or(0),
+        u32::try_from(y0).unwrap_or(0),
+        out_w,
+        out_h,
+    )
 }
 
 impl Operation for Flip {
@@ -405,25 +445,7 @@ impl Operation for Flip {
     }
 
     fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
-        let width = ctx.image.width();
-        let height = ctx.image.height();
-        let src = ctx.image.to_rgba8_vec();
-        let mut dst = vec![0; src.len()];
-        for y in 0..height {
-            for x in 0..width {
-                let (dx, dy) = if self.0 {
-                    (width - 1 - x, y)
-                } else {
-                    (x, height - 1 - y)
-                };
-                let from = ((y * width + x) * 4) as usize;
-                let to = ((dy * width + dx) * 4) as usize;
-                dst[to..to + 4].copy_from_slice(&src[from..from + 4]);
-            }
-        }
-        let mut out = Image::from_rgba8(width, height, dst)?;
-        out.metadata = ctx.image.metadata.clone();
-        *ctx.image = out;
+        *ctx.image = ctx.image.flipped(self.0);
         Ok(())
     }
 }
@@ -544,7 +566,13 @@ impl Operation for Save {
 }
 
 /// Fill-box scales to cover, then center-crops. It is handled here because the size is the box.
-pub fn resize_fill(image: &Image, box_w: u32, box_h: u32, filter: FilterType) -> Result<Image> {
+pub fn resize_fill(
+    image: &Image,
+    box_w: u32,
+    box_h: u32,
+    filter: FilterType,
+    max_pixels: u64,
+) -> Result<Image> {
     let box_w = box_w.max(1);
     let box_h = box_h.max(1);
     let scale = (f64::from(box_w) / f64::from(image.width().max(1)))
@@ -555,6 +583,7 @@ pub fn resize_fill(image: &Image, box_w: u32, box_h: u32, filter: FilterType) ->
     let cover_h = (f64::from(image.height()) * scale)
         .round()
         .max(f64::from(box_h)) as u32;
+    check_pixel_cap(cover_w, cover_h, max_pixels)?;
     let scaled = resample(image, cover_w, cover_h, filter)?;
     let x = i64::from(cover_w.saturating_sub(box_w)) / 2;
     let y = i64::from(cover_h.saturating_sub(box_h)) / 2;
@@ -640,5 +669,106 @@ mod tests {
         assert_eq!((clamped.width(), clamped.height()), (1, 2));
         let err = crop_pixels(&image, -1, 0, 2, 2, OobPolicy::Fail).unwrap_err();
         assert_eq!(err.code, ErrorCode::OutOfBounds);
+    }
+
+    fn settings_with(policy: OobPolicy, max_pixels: u64) -> Settings {
+        Settings {
+            oob_policy: policy,
+            max_pixels,
+            ..Settings::default()
+        }
+    }
+
+    fn try_run(image: Image, settings: &Settings, build: impl FnOnce(&mut Stack)) -> Result<Image> {
+        let mut stack = Stack::new();
+        build(&mut stack);
+        execute(
+            &stack,
+            &builtin_registry(),
+            &Backends::native_only(),
+            image,
+            &source(),
+            settings,
+            Vec::new(),
+            false,
+            None,
+        )
+        .map(|result| result.image)
+    }
+
+    #[test]
+    fn percent_crop_that_ends_at_the_edge_does_not_fall_outside() {
+        // 50 percent of 5 px rounds to 3 for both the offset and the width.
+        let image = Image::from_rgba8(5, 1, [10, 20, 30, 255].repeat(5)).unwrap();
+        let cropped = try_run(
+            image,
+            &settings_with(OobPolicy::Fail, 500_000_000),
+            |stack| {
+                let mut params = Params::new();
+                params.insert("rect", json!([50, 0, 50, 100]));
+                stack.insert_below("crop_pct", params);
+            },
+        )
+        .unwrap();
+        assert_eq!((cropped.width(), cropped.height()), (2, 1));
+    }
+
+    #[test]
+    fn resize_does_not_pull_transparent_black_into_edges() {
+        let mut pixels = [255, 0, 0, 255].repeat(4);
+        pixels.extend([0, 0, 0, 0].repeat(4));
+        let image = Image::from_rgba8(8, 1, pixels).unwrap();
+        let resized = try_run(image, &Settings::default(), |stack| {
+            let mut params = Params::new();
+            params.insert("width", json!(4));
+            params.insert("height", json!(1));
+            params.insert("filter", json!("bilinear"));
+            stack.insert_below("resize_px", params);
+        })
+        .unwrap();
+        for x in 0..4 {
+            let [r, g, b, a] = resized.pixel(x, 0);
+            if a > 0 {
+                assert!(r >= 253 && g <= 2 && b <= 2, "pixel {x} is {r},{g},{b},{a}");
+            }
+        }
+        assert!((1..3).any(|x| {
+            let a = resized.pixel(x, 0)[3];
+            a > 0 && a < 255
+        }));
+    }
+
+    #[test]
+    fn resize_keeps_sixteen_bit_depth() {
+        let image =
+            Image::from_rgba16(2, 2, [40_000u16, 20_000, 10_000, 65_535].repeat(4)).unwrap();
+        let resized = try_run(image, &Settings::default(), |stack| {
+            let mut params = Params::new();
+            params.insert("percent", json!(50));
+            params.insert("filter", json!("nearest"));
+            stack.insert_below("resize_pct", params);
+        })
+        .unwrap();
+        assert!(resized.is_rgba16());
+        assert_eq!(
+            resized.to_rgba16_vec(),
+            vec![40_000, 20_000, 10_000, 65_535]
+        );
+    }
+
+    #[test]
+    fn oversized_outputs_are_refused_before_allocating() {
+        let image = Image::from_rgba8(2, 2, [1, 2, 3, 255].repeat(4)).unwrap();
+        let tiny_cap = settings_with(OobPolicy::Clamp, 10_000);
+        for func in ["resize_px", "resize_fill"] {
+            let err = try_run(image.clone(), &tiny_cap, |stack| {
+                let mut params = Params::new();
+                params.insert("width", json!(100_000));
+                params.insert("height", json!(100_000));
+                stack.insert_below(func, params);
+            })
+            .unwrap_err();
+            assert_eq!(err.code, ErrorCode::TooLarge, "{func}");
+        }
     }
 }

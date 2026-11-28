@@ -82,10 +82,10 @@ IDs are stable. Tasks and tests refer to them.
 | FR-OUT-3 | Filename = `prefix + base + suffix + [separator + number] + "." + extension`. `base` is `Rename`, else the `String` input, else the original base name. |
 | FR-OUT-4 | The number starts at `start`, adds `step` per processed file, and is zero-padded to `padding` digits. The counter belongs to the `Set name` line. |
 | FR-OUT-5 | With no `Set name` above, `Save` uses the original base name. With no `Set format` above, `Save` uses the original format, or PNG if that format cannot be written. |
-| FR-OUT-6 | `Save` with "if the file exists" = skip leaves the file and records `skipped_exists`. "overwrite" replaces it. "add a number" appends `-2`, `-3`, and so on, to the first free name. |
+| FR-OUT-6 | `Save` with "if the file exists" = skip leaves the file and records `skipped_exists`. "overwrite" replaces it. "add a number" appends `-2`, `-3`, and so on, to the first free name. When several source files in one run map to the same path under "overwrite", the file last in discovery order keeps the path and the earlier files are reported `skipped_exists`. |
 | FR-OUT-7 | Output is written to a temporary name in the output directory and renamed on success. A failed or cancelled write leaves no partial file. |
 | FR-OUT-8 | Formats without alpha flatten transparency onto the Set format background color (default white). |
-| FR-OUT-9 | Metadata is kept by default and stripped when the Save option says so or a Strip metadata line ran. EXIF orientation is applied on load, and the orientation tag is then reset in kept metadata. |
+| FR-OUT-9 | Metadata is kept by default and stripped when the Save option says so or a Strip metadata line ran. EXIF orientation is applied on load, and the orientation tag is then reset in kept metadata. Formats without a metadata slot (BMP, TGA, GIF, ICO, QOI, PNM, EXR, HDR, TIFF in this release) drop it. |
 | FR-OUT-10 | Multiple `Save` lines in one stack each produce one file per source image. |
 
 ### 3.5 Formats and backends (FR-FMT)
@@ -107,8 +107,8 @@ IDs are stable. Tasks and tests refer to them.
 | FR-PRV-1 | The preview for line N is the source with every enabled line up to and including N applied. |
 | FR-PRV-2 | The engine caches the image and values after each line, keyed by the hash of the source file identity and the canonical form of lines 1..N (ids excluded, bindings resolved). |
 | FR-PRV-3 | Editing line K invalidates cache entries for lines K and below only. |
-| FR-PRV-4 | Interactive edits (slider drag, box drag) render on a proxy no larger than a configurable size (default 1600 px on the long edge). A final full-resolution render follows when the edit settles. |
-| FR-PRV-5 | Preview computation is cancellable. A newer request cancels an older one for the same stack. |
+| FR-PRV-4 | Interactive edits (slider drag, box drag) render on a proxy no larger than a configurable size (default 1600 px on the long edge). A final full-resolution render follows when the edit settles. A proxy is its own cache entry. A source already within the proxy size renders once for both qualities. Every parameter measured in source pixels is declared as such in its operation spec, and a proxy render scales it by the proxy factor, so a new operation with a pixel parameter must declare it. |
+| FR-PRV-5 | Preview computation is cancellable. A newer request cancels an older one for the same stack. Any edit to the document also cancels the running render. Work stops at the next line boundary or render stage, and lines that already finished stay cached. A single operation call is not interrupted part way. A cancelled request returns `E_CANCELLED`. |
 | FR-PRV-6 | The cache has a memory cap (default 512 MB) with least-recently-used eviction. |
 | FR-PRV-7 | Preview exposes image size, step index and total, per-line timing, and the alert list. |
 
@@ -122,7 +122,7 @@ IDs are stable. Tasks and tests refer to them.
 | FR-BAT-4 | Files run in parallel on a worker pool of N threads. Default N is the number of physical cores. |
 | FR-BAT-5 | A failing file records `failed` with an error code and message, and the run continues. |
 | FR-BAT-6 | `Skip if` ending a file records `skipped_by_rule` with the rule name. |
-| FR-BAT-7 | Cancel stops starting new files, lets in-flight writes finish or roll back per FR-OUT-7, and returns a report. |
+| FR-BAT-7 | Cancel stops starting new files, lets in-flight writes finish or roll back per FR-OUT-7, and returns a report. Files that did not start are reported as `cancelled`. Progress and cancel are available from another call while the batch runs. |
 | FR-BAT-8 | A dry run computes every output path, reports collisions and the effect of "if the file exists", and writes nothing. |
 | FR-BAT-9 | The report lists, per source file: status, output paths, duration, and error if any. It can be exported as plain text and JSON. |
 | FR-BAT-10 | Input files are never modified. |
@@ -241,7 +241,7 @@ For line L with input slot S of type T:
 
 ### 5.6 Result codes
 
-Per-file statuses: `written`, `skipped_exists`, `skipped_unreadable`, `skipped_by_rule`, `failed`.
+Per-file statuses: `written`, `skipped_exists`, `skipped_unreadable`, `skipped_by_rule`, `failed`, `cancelled`.
 Errors: `E_DECODE`, `E_ENCODE`, `E_OUT_OF_BOUNDS`, `E_BACKEND_FAILED`, `E_BACKEND_TIMEOUT`, `E_IO`, `E_TOO_LARGE`, `E_CANCELLED`.
 
 ## 6. Operation behavior reference

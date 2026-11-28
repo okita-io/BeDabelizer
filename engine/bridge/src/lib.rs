@@ -6,7 +6,7 @@
 mod ffi;
 mod session;
 
-pub use session::{Session, call, call_session};
+pub use session::{Session, call, call_guarded, call_session};
 
 /// Engine version exposed to the UI.
 #[must_use]

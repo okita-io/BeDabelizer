@@ -193,7 +193,7 @@ The counter increments once per file in a batch and is kept per `Set name` line.
 | Option | Values |
 | --- | --- |
 | If the file exists | skip (default), overwrite, or add a number |
-| Metadata | keep (default) or strip |
+| Metadata | keep (default) or strip. Kept EXIF and ICC are written to PNG, JPEG and WebP. Other formats cannot hold them, so they are dropped. EXIF orientation is applied on load for every format and reset in the kept EXIF. |
 | Create folders | mirror the source subfolders (batch with subfolders on) |
 
 Two source files can map to one output name, for example `a.png` and `a.jpg` both becoming `a.webp`. The "if the file exists" option decides what happens. With skip, the second file is reported as skipped, never silently lost.

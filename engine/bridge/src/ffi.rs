@@ -16,7 +16,7 @@ pub extern "C" fn bd_call(request: *const c_char) -> *mut c_char {
             .to_string_lossy()
             .into_owned()
     };
-    let response = session::call(&text);
+    let response = session::call_guarded(&text);
     CString::new(response)
         .unwrap_or_else(|_| {
             CString::new(r#"{"ok":false,"code":"E_SETUP","message":"response contained a nul"}"#)

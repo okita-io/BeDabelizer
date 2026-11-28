@@ -19,7 +19,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(BeDabelizerApp(engine: FfiEngine()));
+    await tester.pumpWidget(BeDabelizerApp(engine: FfiEngine(background: false)));
     await _until(tester, find.text('Add an operation to start.'));
 
     await tester.enterText(find.widgetWithText(TextField, 'Input path'), input.path);

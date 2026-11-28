@@ -12,7 +12,8 @@ pub enum AlphaMode {
     Premultiplied,
 }
 
-/// Optional metadata carried beside the pixels. Encoders in this slice do not write it back yet.
+/// Raw EXIF and ICC blocks carried beside the pixels. PNG, JPEG and WebP encoders write
+/// them back. The other native encoders have no place for them and drop them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Metadata {
     pub exif: Option<Vec<u8>>,
@@ -215,6 +216,10 @@ impl Image {
         self.height = nh;
         self.orientation = 1;
         self.alpha = AlphaMode::Straight;
+        // Reset the tag in the kept EXIF too, or any viewer would turn the image again.
+        if let Some(exif) = self.metadata.exif.as_mut() {
+            let _ = ::image::metadata::Orientation::remove_from_exif_chunk(exif);
+        }
     }
 
     pub fn clear_metadata(&mut self) {
@@ -223,11 +228,152 @@ impl Image {
         }
     }
 
+    /// Bytes the pixel buffer occupies.
+    #[must_use]
+    pub fn byte_len(&self) -> u64 {
+        match self.buf.as_ref() {
+            Buffer::U8(pixels) => pixels.len() as u64,
+            Buffer::U16(pixels) => pixels.len() as u64 * 2,
+            Buffer::F32(pixels) => pixels.len() as u64 * 4,
+        }
+    }
+
+    /// True when the pixels are stored as 16-bit channels.
+    #[must_use]
+    pub fn is_rgba16(&self) -> bool {
+        matches!(self.buf.as_ref(), Buffer::U16(_))
+    }
+
+    /// Copy the pixels out as 16-bit channels. 8-bit values are widened exactly.
+    #[must_use]
+    pub fn to_rgba16_vec(&self) -> Vec<u16> {
+        match self.buf.as_ref() {
+            Buffer::U16(pixels) => pixels.clone(),
+            Buffer::U8(pixels) => pixels.iter().copied().map(u8_to_u16).collect(),
+            Buffer::F32(pixels) => pixels
+                .iter()
+                .copied()
+                .map(|v| u8_to_u16(f32_to_u8(v)))
+                .collect(),
+        }
+    }
+
+    /// Copy a rectangle without changing the channel depth. The caller keeps the
+    /// rectangle inside the image.
+    pub fn crop_region(&self, x0: u32, y0: u32, width: u32, height: u32) -> Result<Self> {
+        if width == 0 || height == 0 || x0 + width > self.width || y0 + height > self.height {
+            return Err(EngineError::new(
+                ErrorCode::OutOfBounds,
+                "crop region is outside the image",
+            ));
+        }
+        let rect = (x0 as usize, y0 as usize, width as usize, height as usize);
+        let stride = self.width as usize;
+        let buf = match self.buf.as_ref() {
+            Buffer::U8(pixels) => Buffer::U8(crop_slice(pixels, stride, rect)),
+            Buffer::U16(pixels) => Buffer::U16(crop_slice(pixels, stride, rect)),
+            Buffer::F32(pixels) => Buffer::F32(crop_slice(pixels, stride, rect)),
+        };
+        Ok(self.derived(width, height, buf))
+    }
+
+    /// Mirror the image without changing the channel depth.
+    #[must_use]
+    pub fn flipped(&self, horizontal: bool) -> Self {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let buf = match self.buf.as_ref() {
+            Buffer::U8(pixels) => Buffer::U8(flip_slice(pixels, w, h, horizontal)),
+            Buffer::U16(pixels) => Buffer::U16(flip_slice(pixels, w, h, horizontal)),
+            Buffer::F32(pixels) => Buffer::F32(flip_slice(pixels, w, h, horizontal)),
+        };
+        self.derived(self.width, self.height, buf)
+    }
+
+    /// Build an image of the same kind (alpha mode, orientation, metadata) with new pixels.
+    fn derived(&self, width: u32, height: u32, buf: Buffer) -> Self {
+        let mut image = Self::from_buf(width, height, buf);
+        image.alpha = self.alpha;
+        image.orientation = self.orientation;
+        image.metadata = self.metadata.clone();
+        image
+    }
+
     #[must_use]
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         let pixels = self.to_rgba8_vec();
         let i = ((y * self.width + x) * 4) as usize;
         [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+    }
+}
+
+fn crop_slice<T: Copy>(src: &[T], stride: usize, rect: (usize, usize, usize, usize)) -> Vec<T> {
+    let (x0, y0, width, height) = rect;
+    let mut out = Vec::with_capacity(width * height * 4);
+    for row in y0..y0 + height {
+        let start = (row * stride + x0) * 4;
+        out.extend_from_slice(&src[start..start + width * 4]);
+    }
+    out
+}
+
+fn flip_slice<T: Copy>(src: &[T], width: usize, height: usize, horizontal: bool) -> Vec<T> {
+    let mut out = Vec::with_capacity(src.len());
+    if horizontal {
+        for row in src.chunks_exact(width * 4) {
+            for pixel in row.chunks_exact(4).rev() {
+                out.extend_from_slice(pixel);
+            }
+        }
+    } else {
+        for row in (0..height).rev() {
+            out.extend_from_slice(&src[row * width * 4..(row + 1) * width * 4]);
+        }
+    }
+    out
+}
+
+/// Scale color by alpha in place, 8-bit RGBA.
+pub(crate) fn premultiply_u8(pixels: &mut [u8]) {
+    for px in pixels.chunks_exact_mut(4) {
+        let alpha = px[3];
+        for channel in &mut px[..3] {
+            *channel = scale_channel(*channel, alpha);
+        }
+    }
+}
+
+/// Undo `premultiply_u8` in place.
+pub(crate) fn unpremultiply_u8(pixels: &mut [u8]) {
+    for px in pixels.chunks_exact_mut(4) {
+        let alpha = px[3];
+        for channel in &mut px[..3] {
+            *channel = unscale_channel(*channel, alpha);
+        }
+    }
+}
+
+/// Scale color by alpha in place, 16-bit RGBA.
+pub(crate) fn premultiply_u16(pixels: &mut [u16]) {
+    for px in pixels.chunks_exact_mut(4) {
+        let alpha = u32::from(px[3]);
+        for channel in &mut px[..3] {
+            *channel =
+                u16::try_from((u32::from(*channel) * alpha + 32_767) / 65_535).unwrap_or(u16::MAX);
+        }
+    }
+}
+
+/// Undo `premultiply_u16` in place.
+pub(crate) fn unpremultiply_u16(pixels: &mut [u16]) {
+    for px in pixels.chunks_exact_mut(4) {
+        let alpha = u32::from(px[3]);
+        for channel in &mut px[..3] {
+            *channel = (u32::from(*channel) * 65_535 + alpha / 2)
+                .checked_div(alpha)
+                .map_or(0, |value| {
+                    u16::try_from(value.min(65_535)).unwrap_or(u16::MAX)
+                });
+        }
     }
 }
 
@@ -338,5 +484,32 @@ mod tests {
         assert_eq!(image.pixel(0, 0), [9, 0, 0, 255]);
         assert_eq!(image.pixel(0, 1), [0, 0, 0, 255]);
         assert_eq!(image.orientation, 1);
+    }
+
+    #[test]
+    fn crop_and_flip_keep_sixteen_bit_depth() {
+        let pixels: Vec<u16> = (0..16).map(|v| v * 1000).collect();
+        let image = Image::from_rgba16(2, 2, pixels).unwrap();
+        let flipped = image.flipped(true);
+        assert!(flipped.is_rgba16());
+        assert_eq!(
+            flipped.to_rgba16_vec(),
+            vec![
+                4000, 5000, 6000, 7000, 0, 1000, 2000, 3000, 12000, 13000, 14000, 15000, 8000,
+                9000, 10000, 11000
+            ]
+        );
+        let cropped = image.crop_region(1, 1, 1, 1).unwrap();
+        assert!(cropped.is_rgba16());
+        assert_eq!(cropped.to_rgba16_vec(), vec![12000, 13000, 14000, 15000]);
+        assert!(image.crop_region(1, 1, 2, 1).is_err());
+    }
+
+    #[test]
+    fn vertical_flip_swaps_rows() {
+        let image = Image::from_rgba8(1, 2, vec![1, 1, 1, 255, 2, 2, 2, 255]).unwrap();
+        let flipped = image.flipped(false);
+        assert_eq!(flipped.pixel(0, 0), [2, 2, 2, 255]);
+        assert_eq!(flipped.pixel(0, 1), [1, 1, 1, 255]);
     }
 }
