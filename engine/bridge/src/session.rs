@@ -602,6 +602,10 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
             }
         }
         "preview" => Ok(json!({ "preview": preview_now(session, quality_of(value), value)? })),
+        "close_image" => {
+            session.image = None;
+            Ok(json!({}))
+        }
         "info" => Ok(json!({
             "app": "BeDabelizer",
             "version": bedabelizer_core::version(),
@@ -1326,5 +1330,33 @@ mod tests {
             json!({"op": "params", "id": id, "merge": true, "params": {"radius": 3}}),
         );
         assert_eq!(good["ok"], true, "{good}");
+    }
+
+    #[test]
+    fn closing_the_image_leaves_the_stack_and_empties_the_preview() {
+        let dir =
+            std::env::temp_dir().join(format!("bedabelizer-bridge-close-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_png(&dir.join("a.png"), 4, 4);
+        let mut session = Session::new();
+        call_json(&mut session, json!({"op": "insert", "fn": "flip_h"}));
+        let opened = call_json(
+            &mut session,
+            json!({"op": "open_image", "path": dir.join("a.png")}),
+        );
+        assert!(opened["preview"]["png"].is_string());
+        let closed = call_json(&mut session, json!({"op": "close_image"}));
+        assert_eq!(closed["state"]["image"], Value::Null);
+        assert_eq!(
+            closed["state"]["lines"].as_array().unwrap().len(),
+            1,
+            "the stack stays"
+        );
+        assert_eq!(
+            call_json(&mut session, json!({"op": "preview"}))["preview"],
+            Value::Null
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

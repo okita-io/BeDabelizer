@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:bedabelizer/engine.dart';
 import 'package:bedabelizer/main.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -123,6 +124,167 @@ void main() {
 
     root.deleteSync(recursive: true);
   });
+
+  testWidgets('dropping an image on the window previews it through the stack', (
+    tester,
+  ) async {
+    // The engine keeps one document for the whole process, so start from a clean one.
+    final engine = FfiEngine(background: false);
+    await engine.call({'op': 'new'});
+    await engine.call({'op': 'close_image'});
+    final root = Directory.systemTemp.createTempSync('bedabelizer-drop-');
+    final dropped = File('${root.path}/dropped.png')
+      ..writeAsBytesSync(_png(8, 4, [10, 120, 200]));
+    final notAnImage = File('${root.path}/notes.txt')
+      ..writeAsStringSync('hello');
+
+    tester.view.physicalSize = const Size(1100, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      BeDabelizerApp(engine: FfiEngine(background: false)),
+    );
+    await _until(tester, find.text('Add an operation to start.'));
+
+    // A stack that halves the picture, so the effect is visible in the size.
+    await _add(tester, 'resize');
+    await tester.tap(find.text('Resize (percent)').last);
+    await _until(tester, find.textContaining('percent 100'));
+    await tester.tap(find.byTooltip('Options'));
+    await _until(tester, find.text('Apply'));
+    await tester.enterText(find.widgetWithText(TextFormField, 'Percent'), '50');
+    await tester.tap(find.text('Apply'));
+    await _until(tester, find.textContaining('percent 50'));
+    expect(
+      find.text('Open an image to preview the selected line.'),
+      findsOneWidget,
+    );
+
+    // While the file is over the window, the window says it will take it.
+    await dragFiles(tester, [dropped.path], release: false);
+    expect(find.byKey(const Key('drop-overlay')), findsOneWidget);
+
+    await dragFiles(tester, [dropped.path], enter: false);
+    expect(
+      find.byKey(const Key('drop-overlay')),
+      findsNothing,
+      reason: 'the hint goes away on release',
+    );
+    await _until(tester, find.textContaining('4×2 from 8×4'));
+    expect(
+      _title(tester),
+      contains('dropped.png'),
+      reason: 'the title above the preview names the image',
+    );
+    expect(
+      find.text('Open an image to preview the selected line.'),
+      findsNothing,
+    );
+    expect(
+      find.widgetWithText(TextField, dropped.path),
+      findsOneWidget,
+      reason: 'the path field shows what was dropped',
+    );
+
+    // A file that is not an image is refused with a message and leaves the preview alone.
+    await dragFiles(tester, [notAnImage.path]);
+    await _until(tester, find.textContaining('Drop an image file'));
+    expect(find.textContaining('4×2 from 8×4'), findsOneWidget);
+
+    // A folder becomes the batch input.
+    await dragFiles(tester, [root.path]);
+    await tester.pump();
+    expect(find.widgetWithText(TextField, root.path), findsOneWidget);
+
+    root.deleteSync(recursive: true);
+  });
+
+  testWidgets(
+    'opening an image with the button updates the path field and the title',
+    (tester) async {
+      final engine = FfiEngine(background: false);
+      await engine.call({'op': 'new'});
+      await engine.call({'op': 'close_image'});
+      final root = Directory.systemTemp.createTempSync('bedabelizer-open-');
+      final picked = File('${root.path}/picked.png')
+        ..writeAsBytesSync(_png(6, 6, [200, 30, 30]));
+
+      tester.view.physicalSize = const Size(1100, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        BeDabelizerApp(engine: FfiEngine(background: false)),
+      );
+      await _until(tester, find.text('Add an operation to start.'));
+      expect(find.byKey(const Key('preview-title')), findsNothing);
+
+      FileSelectorPlatform.instance = _Files(picked.path);
+      await tester.tap(find.text('Open image'));
+      await _until(tester, find.textContaining('6×6 from 6×6'));
+      expect(
+        find.widgetWithText(TextField, picked.path),
+        findsOneWidget,
+        reason: 'the field shows the opened image',
+      );
+      expect(
+        _title(tester),
+        contains('picked.png'),
+        reason: 'the title above the preview names the image',
+      );
+
+      // The document moves to another image from outside the window (an agent, say). The next
+      // refresh of the window's state shows the new name.
+      final other = File('${root.path}/other.png')
+        ..writeAsBytesSync(_png(4, 4, [30, 200, 30]));
+      await engine.call({'op': 'open_image', 'path': other.path});
+      await tester.tap(find.byTooltip('Undo'));
+      await _until(tester, find.textContaining('other.png'));
+      expect(find.widgetWithText(TextField, other.path), findsOneWidget);
+
+      // Typing is not overwritten by a rebuild that leaves the image alone.
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Image path'),
+        '${root.path}/typing-in-progress',
+      );
+      await tester.pump();
+      await tester.tap(find.byTooltip('Redo'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(
+        find.widgetWithText(TextField, '${root.path}/typing-in-progress'),
+        findsOneWidget,
+      );
+
+      root.deleteSync(recursive: true);
+    },
+  );
+}
+
+/// Acts as the operating system dragging files over the window and letting go. The
+/// `desktop_drop` plugin reports a drag with these channel calls.
+Future<void> dragFiles(
+  WidgetTester tester,
+  List<String> paths, {
+  bool enter = true,
+  bool release = true,
+}) async {
+  const codec = StandardMethodCodec();
+  final messenger = tester.binding.defaultBinaryMessenger;
+  Future<void> send(String method, Object? arguments) =>
+      messenger.handlePlatformMessage(
+        'desktop_drop',
+        codec.encodeMethodCall(MethodCall(method, arguments)),
+        (_) {},
+      );
+  if (enter) {
+    await send('entered', [400.0, 300.0]);
+    await tester.pump();
+  }
+  if (release) {
+    await send('performOperation', paths);
+    await tester.pump();
+  }
 }
 
 class _Files extends FileSelectorPlatform {
@@ -230,3 +392,7 @@ int _crc(List<int> data) {
   }
   return (crc ^ 0xffffffff) & 0xffffffff;
 }
+
+/// The text of the title above the preview.
+String _title(WidgetTester tester) =>
+    tester.widget<Text>(find.byKey(const Key('preview-title'))).data ?? '';

@@ -539,6 +539,49 @@ BeDabelizer/
         └── batch/           directories, progress, report
 ```
 
+## Building and running
+
+Development uses two toolchains. Rust builds the engine. Flutter builds the desktop window and loads the engine as a library.
+
+You need Rust 1.85 or newer (`rust-toolchain.toml` selects stable, plus clippy and rustfmt) and Flutter with Dart 3.14 or newer. On macOS you also need Xcode. ImageMagick (`magick`) and ffmpeg are optional. When they are on `PATH`, their operations appear in the catalog.
+
+### Desktop app
+
+Build the bridge first. A debug run looks for it in `engine/target/debug`: `libbedabelizer_bridge.dylib` on macOS, `libbedabelizer_bridge.so` on Linux, and `bedabelizer_bridge.dll` on Windows. Set `BEDABELIZER_BRIDGE` to point at a library built somewhere else. Release packaging is still ahead (T-12.1), so use a debug run while developing.
+
+From the repository root:
+
+```
+cargo build -p bedabelizer-bridge --manifest-path engine/Cargo.toml
+cd app
+flutter pub get
+flutter run -d macos
+```
+
+Use `-d windows` or `-d linux` on those platforms. `flutter build macos --debug` writes `app/build/macos/Build/Products/Debug/bedabelizer.app` without launching it.
+
+### Command line
+
+```
+cargo run --manifest-path engine/Cargo.toml -p bedabelizer-cli -- run --stack stack.bdstack --in in/ --out out/
+```
+
+`bedabelizer check --stack stack.bdstack` prints alerts. `bedabelizer ops` lists operations.
+
+### Checks
+
+```
+cargo test --manifest-path engine/Cargo.toml -p bedabelizer-core --lib
+cargo clippy --manifest-path engine/Cargo.toml --workspace --all-targets -- -D warnings
+```
+
+From `app/`:
+
+```
+flutter analyze
+flutter test
+```
+
 ## Status
 
 The workspace is in place: a Rust workspace at `engine/` (`core`, `cli`, `bridge`) and a Flutter desktop app at `app/`. The engine runs a first batch from the command line. `bedabelizer run --stack <file.bdstack> --in <dir> --out <dir>` reads a folder and applies Resize, Crop, Flip, Set name, Set format, and Save.

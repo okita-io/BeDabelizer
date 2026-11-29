@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:bedabelizer/category_style.dart';
 import 'package:bedabelizer/engine.dart';
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -25,6 +26,8 @@ class _HomePageState extends State<HomePage> {
   String? _previewLabel;
   String? _banner;
   String? _input;
+  String? _openingPath;
+  bool _dragging = false;
   String? _output;
   bool _recursive = false;
   bool _dryRun = false;
@@ -185,9 +188,12 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _openImagePath(String path) async {
-    if (!File(path).existsSync()) {
+    // The path field reports a change when a drop fills it in. That call arrives while
+    // this one is still running, so the same path is not opened twice.
+    if (!File(path).existsSync() || path == _openingPath) {
       return;
     }
+    _openingPath = path;
     setState(() => _busy = true);
     final seq = ++_previewSeq;
     final response = await _call({
@@ -196,9 +202,58 @@ class _HomePageState extends State<HomePage> {
       'quality': 'proxy',
     });
     await _finishPreview(seq, response);
+    _openingPath = null;
     if (mounted) {
       setState(() => _busy = false);
     }
+  }
+
+  /// File extensions the window offers to preview. The engine still checks the contents.
+  static const _imageExtensions = {
+    'png',
+    'jpg',
+    'jpeg',
+    'webp',
+    'gif',
+    'bmp',
+    'tif',
+    'tiff',
+    'tga',
+    'ico',
+    'qoi',
+    'exr',
+    'hdr',
+    'pnm',
+    'ppm',
+    'pgm',
+  };
+
+  bool _looksLikeImage(String path) {
+    final dot = path.lastIndexOf('.');
+    return dot >= 0 &&
+        _imageExtensions.contains(path.substring(dot + 1).toLowerCase());
+  }
+
+  /// Files or folders dropped on the window. The first image is previewed through the
+  /// stack. A folder with no image beside it becomes the batch input folder.
+  Future<void> _handleDrop(List<String> paths) async {
+    if (paths.isEmpty) {
+      return;
+    }
+    final images = paths.where(_looksLikeImage).toList();
+    if (images.isNotEmpty) {
+      await _openImagePath(images.first);
+      return;
+    }
+    final folders = paths.where(FileSystemEntity.isDirectorySync).toList();
+    if (folders.isNotEmpty) {
+      setState(() => _input = folders.first);
+      return;
+    }
+    setState(
+      () => _banner =
+          'Drop an image file (PNG, JPEG, WebP, TIFF, ...) to preview it.',
+    );
   }
 
   Future<void> _openImage() async {
@@ -473,61 +528,106 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          if (_banner != null)
-            MaterialBanner(
-              content: Text(_banner!),
-              actions: [
-                TextButton(
-                  onPressed: () => setState(() => _banner = null),
-                  child: const Text('Dismiss'),
-                ),
-              ],
-            ),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final stackWidth = (constraints.maxWidth * _stackFraction)
-                    .clamp(240.0, constraints.maxWidth - 280);
-                return Row(
-                  children: [
-                    SizedBox(
-                      key: const Key('stack-pane'),
-                      width: stackWidth,
-                      child: _stackPane(),
-                    ),
-                    MouseRegion(
-                      cursor: SystemMouseCursors.resizeColumn,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onHorizontalDragUpdate: (details) {
-                          setState(() {
-                            _stackFraction =
-                                ((_stackFraction * constraints.maxWidth) +
-                                    details.delta.dx) /
-                                constraints.maxWidth;
-                            _stackFraction = _stackFraction.clamp(0.18, 0.6);
-                          });
-                        },
-                        child: const SizedBox(
-                          width: 8,
-                          child: VerticalDivider(width: 8),
+      body: DropTarget(
+        key: const Key('drop-target'),
+        onDragEntered: (_) => setState(() => _dragging = true),
+        onDragExited: (_) => setState(() => _dragging = false),
+        onDragDone: (details) {
+          setState(() => _dragging = false);
+          unawaited(_handleDrop([for (final file in details.files) file.path]));
+        },
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Column(
+                children: [
+                  if (_banner != null)
+                    MaterialBanner(
+                      content: Text(_banner!),
+                      actions: [
+                        TextButton(
+                          onPressed: () => setState(() => _banner = null),
+                          child: const Text('Dismiss'),
                         ),
-                      ),
+                      ],
                     ),
-                    Expanded(
-                      key: const Key('preview-pane'),
-                      child: _previewPane(),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final stackWidth =
+                            (constraints.maxWidth * _stackFraction).clamp(
+                              240.0,
+                              constraints.maxWidth - 280,
+                            );
+                        return Row(
+                          children: [
+                            SizedBox(
+                              key: const Key('stack-pane'),
+                              width: stackWidth,
+                              child: _stackPane(),
+                            ),
+                            MouseRegion(
+                              cursor: SystemMouseCursors.resizeColumn,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onHorizontalDragUpdate: (details) {
+                                  setState(() {
+                                    _stackFraction =
+                                        ((_stackFraction *
+                                                constraints.maxWidth) +
+                                            details.delta.dx) /
+                                        constraints.maxWidth;
+                                    _stackFraction = _stackFraction.clamp(
+                                      0.18,
+                                      0.6,
+                                    );
+                                  });
+                                },
+                                child: const SizedBox(
+                                  width: 8,
+                                  child: VerticalDivider(width: 8),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              key: const Key('preview-pane'),
+                              child: _previewPane(),
+                            ),
+                          ],
+                        );
+                      },
                     ),
-                  ],
-                );
-              },
+                  ),
+                  const Divider(height: 1),
+                  _batchBar(block),
+                ],
+              ),
             ),
-          ),
-          const Divider(height: 1),
-          _batchBar(block),
-        ],
+            if (_dragging)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Container(
+                    key: const Key('drop-overlay'),
+                    margin: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.primary
+                          .withValues(alpha: 0.12),
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.primary,
+                        width: 2,
+                      ),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      'Drop an image to see the stack applied to it',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -756,6 +856,15 @@ class _HomePageState extends State<HomePage> {
         .join(', ');
   }
 
+  /// The open image's file name, for the title above the preview.
+  String? _imageName() {
+    final path = _state['image'] as String?;
+    if (path == null || path.isEmpty) {
+      return null;
+    }
+    return path.split(RegExp(r'[\\/]')).last;
+  }
+
   Widget _previewPane() {
     return ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -763,6 +872,7 @@ class _HomePageState extends State<HomePage> {
         children: [
           _PathField(
             label: 'Image path',
+            value: _state['image'] as String?,
             onChanged: (value) => _openImagePath(value),
           ),
           if (_preview == null)
@@ -775,7 +885,10 @@ class _HomePageState extends State<HomePage> {
             if (_previewLabel != null)
               Padding(
                 padding: const EdgeInsets.all(8),
-                child: Text(_previewLabel!),
+                child: Text(
+                  [?_imageName(), _previewLabel!].join(' · '),
+                  key: const Key('preview-title'),
+                ),
               ),
             Expanded(
               child: InteractiveViewer(
@@ -865,18 +978,13 @@ class _PathFieldState extends State<_PathField> {
   );
 
   @override
-  void initState() {
-    super.initState();
-    _controller.addListener(() {
-      widget.onChanged?.call(_controller.text.trim());
-    });
-  }
-
-  @override
   void didUpdateWidget(_PathField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.value != null && widget.value != _controller.text) {
-      _controller.text = widget.value!;
+    // Follow the document when it names a different image (opened with the button, dropped,
+    // or set by an agent). Rebuilds that leave the image alone must not overwrite typing.
+    final next = widget.value;
+    if (next != oldWidget.value && next != null && next != _controller.text) {
+      _controller.text = next;
     }
   }
 
@@ -892,6 +1000,9 @@ class _PathFieldState extends State<_PathField> {
       width: 280,
       child: TextField(
         controller: _controller,
+        // Only what the user types is reported. A path filled in by a drop is not, so setting
+        // the text during a rebuild cannot trigger another update.
+        onChanged: (text) => widget.onChanged?.call(text.trim()),
         decoration: InputDecoration(labelText: widget.label, isDense: true),
       ),
     );
