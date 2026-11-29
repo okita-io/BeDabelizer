@@ -177,6 +177,10 @@ pub struct PreviewResult {
     pub alerts: Vec<Alert>,
     /// Factor between the rendered image and the real pixels. `1.0` unless this is a proxy.
     pub scale: f64,
+    /// The selection that belongs to the last line rendered: the mask it produced, or else
+    /// the mask its input is bound to. The window tints these pixels so a selection can be
+    /// seen. `None` when that line has nothing to do with a mask.
+    pub mask: Option<crate::value::Mask>,
 }
 
 /// Render the source image with every enabled line up to and including `through`.
@@ -302,6 +306,10 @@ pub fn render(
         );
     }
     outcome?;
+    let mask = keys
+        .len()
+        .checked_sub(1)
+        .and_then(|last| line_mask(stack, registry, &produced, last));
     Ok(PreviewResult {
         image,
         source_width,
@@ -310,7 +318,64 @@ pub fn render(
         resumed_after,
         alerts,
         scale,
+        mask,
     })
+}
+
+/// The mask line `index` made, or else the one its mask input reads.
+fn line_mask(
+    stack: &Stack,
+    registry: &Registry,
+    produced: &Produced,
+    index: usize,
+) -> Option<crate::value::Mask> {
+    let line = stack.lines().get(index)?;
+    if !line.enabled {
+        return None;
+    }
+    let own = produced.get(&line.id).and_then(|slots| {
+        slots.values().find_map(|value| match value {
+            Value::Mask(mask) => Some(mask.clone()),
+            _ => None,
+        })
+    });
+    if own.is_some() {
+        return own;
+    }
+    let spec = registry.spec(&line.func)?;
+    spec.inputs
+        .iter()
+        .filter(|slot| slot.ty == crate::value::ValueKind::Mask)
+        .find_map(|slot| {
+            match stack.bound_value(registry, produced, index, slot.name, slot.ty, slot.required) {
+                Some(Value::Mask(mask)) => Some(mask),
+                _ => None,
+            }
+        })
+}
+
+/// Tint the selected pixels of `image` red, in proportion to how selected they are, so a
+/// selection can be seen. A mask of another size (made before the picture changed size)
+/// is left off.
+pub fn tint_selection(image: &Image, mask: &crate::value::Mask) -> Image {
+    if mask.width != image.width() || mask.height != image.height() {
+        return image.clone();
+    }
+    let mut pixels = image.to_rgba8_vec();
+    for (pixel, &weight) in pixels.chunks_exact_mut(4).zip(&mask.data) {
+        if weight == 0 {
+            continue;
+        }
+        // Half-strength red over a selected pixel. Fully transparent pixels get a solid
+        // tint so a selection over nothing still shows.
+        let amount = f32::from(weight) / 255.0 * 0.5;
+        let red = [255.0_f32, 40.0, 40.0];
+        for (channel, target) in pixel[..3].iter_mut().zip(red) {
+            *channel = (f32::from(*channel) * (1.0 - amount) + target * amount).round() as u8;
+        }
+        pixel[3] = pixel[3].max((f32::from(weight) * 0.5).round() as u8);
+    }
+    Image::from_rgba8(image.width(), image.height(), pixels).unwrap_or_else(|_| image.clone())
 }
 
 /// The factor a proxy render shrinks the source by, read from the file header. `1.0`
@@ -965,5 +1030,49 @@ mod tests {
         let without_keys = line_keys(&without, &registry, &alerted, 7, Some(1));
         assert_eq!(with_keys[2], without_keys[1]);
         assert_eq!(with_keys[1], with_keys[0]);
+    }
+
+    #[test]
+    fn a_selection_line_hands_back_its_mask_and_a_line_that_reads_one_hands_back_that() {
+        let fixture = Fixture::new("mask", 8);
+        let mut stack = Stack::new();
+        let mut rect = Params::new();
+        rect.insert("rect", json!([0, 0, 4, 8]));
+        stack.insert_below("rect", rect);
+        stack.insert_below("select_rect", Params::new());
+        stack.insert_below("invert_color", Params::new());
+        stack.insert_below("flip_h", Params::new());
+        let mut cache = PreviewCache::new(64 << 20);
+
+        let selected = render_through(&mut cache, &stack, &fixture.path, Some(1));
+        let mask = selected.mask.clone().expect("select_rect made a mask");
+        assert_eq!((mask.width, mask.height), (8, 8));
+        assert_eq!(
+            mask.data.iter().filter(|&&v| v == 255).count(),
+            32,
+            "the left half"
+        );
+
+        let reading = render_through(&mut cache, &stack, &fixture.path, Some(2));
+        assert!(
+            reading.mask.is_some(),
+            "invert reads the selection, so it shows it"
+        );
+        let unrelated = render_through(&mut cache, &stack, &fixture.path, Some(0));
+        assert!(unrelated.mask.is_none(), "a rect is not a mask");
+        let after_cache = render_through(&mut cache, &stack, &fixture.path, Some(1));
+        assert_eq!(after_cache.computed, 0);
+        assert!(
+            after_cache.mask.is_some(),
+            "a cached render still knows the mask"
+        );
+
+        let tinted = tint_selection(&selected.image, &mask);
+        let (inside, outside) = (tinted.pixel(1, 1), tinted.pixel(6, 1));
+        assert!(
+            inside[0] > inside[1] + 40,
+            "selected pixels turn red: {inside:?}"
+        );
+        assert_eq!(outside, selected.image.pixel(6, 1), "the rest is untouched");
     }
 }

@@ -628,6 +628,95 @@ void main() {
       root.deleteSync(recursive: true);
     },
   );
+
+  testWidgets(
+    'a selected selection line tints its pixels red, and the tint can be switched off',
+    (tester) async {
+      final engine = FfiEngine(background: false);
+      await engine.call({'op': 'new'});
+      await engine.call({'op': 'close_image'});
+      final root = Directory.systemTemp.createTempSync('bedabelizer-tint-');
+      // Left half black, right half white.
+      final pixels = <int>[];
+      for (var y = 0; y < 50; y++) {
+        for (var x = 0; x < 100; x++) {
+          pixels.addAll(x < 50 ? [0, 0, 0, 255] : [255, 255, 255, 255]);
+        }
+      }
+      final image = File('${root.path}/t.png')
+        ..writeAsBytesSync(_pngRgba(100, 50, pixels));
+      tester.view.physicalSize = const Size(1100, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        BeDabelizerApp(engine: FfiEngine(background: false)),
+      );
+      await _until(tester, find.text('Add an operation to start.'));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Image path'),
+        image.path,
+      );
+      await _until(tester, find.textContaining('100×50'));
+      expect(
+        find.byKey(const Key('show-selection')),
+        findsNothing,
+        reason: 'nothing is selected yet',
+      );
+
+      // Select the white half by color.
+      await _add(tester, 'preset', 'Color preset');
+      await _add(tester, 'color range', 'Select color range');
+      await _until(tester, find.byKey(const Key('show-selection')));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      SampledImage shown() {
+        final picture = tester.widget<Image>(
+          find.descendant(
+            of: find.byKey(const Key('preview-pane')),
+            matching: find.byType(Image),
+          ),
+        );
+        return decodePng((picture.image as MemoryImage).bytes)!;
+      }
+
+      final tinted = shown();
+      final white = tinted.colorAt(80, 20);
+      expect((white.r * 255).round(), 255);
+      expect(
+        (white.g * 255).round(),
+        lessThan(200),
+        reason: 'the selected white pixels are tinted red',
+      );
+      expect(
+        tinted.colorAt(20, 20),
+        const Color(0xff000000),
+        reason: 'black is not selected',
+      );
+
+      await tester.tap(find.byKey(const Key('show-selection')));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(
+        shown().colorAt(80, 20),
+        const Color(0xffffffff),
+        reason: 'tint switched off',
+      );
+
+      // A line that reads the selection shows it too. A line with no selection shows no chip.
+      await tester.tap(find.byKey(const Key('show-selection')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await _add(tester, 'invert_color', 'Invert (color only)');
+      await _until(tester, find.byKey(const Key('show-selection')));
+      await tester.tap(find.text('Color preset').first);
+      await _until(
+        tester,
+        find.byKey(const Key('show-selection')),
+        present: false,
+      );
+
+      root.deleteSync(recursive: true);
+    },
+  );
 }
 
 Future<void> _add(WidgetTester tester, String query, String name) async {

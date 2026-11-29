@@ -12,7 +12,7 @@ use bedabelizer_core::io;
 use bedabelizer_core::ops::{builtin_registry, fit_long_edge};
 use bedabelizer_core::output::{FormatState, OutputFormat};
 use bedabelizer_core::params::{Params, validate_params};
-use bedabelizer_core::preview::{PreviewCache, Quality, render};
+use bedabelizer_core::preview::{PreviewCache, Quality, render, tint_selection};
 use bedabelizer_core::registry::{Backends, Registry};
 use bedabelizer_core::settings::Settings;
 use bedabelizer_core::stack::Stack;
@@ -220,6 +220,8 @@ struct PreviewJob {
     quality: Quality,
     /// Last line to apply. `None` renders the untouched source.
     through: Option<usize>,
+    /// Tint the pixels the shown line's selection covers.
+    show_selection: bool,
 }
 
 fn quality_of(value: &Value) -> Quality {
@@ -238,6 +240,7 @@ fn make_job(session: &Session, quality: Quality) -> Option<PreviewJob> {
         cache: Arc::clone(&session.cache),
         quality,
         through: session.stack.selection(),
+        show_selection: true,
     })
 }
 
@@ -252,6 +255,9 @@ fn apply_preview_options(job: &mut PreviewJob, value: &Value) {
         }
         Some(Value::Number(number)) => job.through = number.as_u64().map(|n| n as usize),
         _ => {}
+    }
+    if let Some(show) = value.get("show_selection").and_then(Value::as_bool) {
+        job.show_selection = show;
     }
     if let Some(edge) = value.get("max_edge").and_then(Value::as_u64) {
         job.settings.proxy_long_edge = u32::try_from(edge.clamp(16, 8192)).unwrap_or(1600);
@@ -779,7 +785,14 @@ fn run_preview(job: &PreviewJob, cancel: &CancelToken) -> Result<Value, EngineEr
     let stats = cache.stats();
     drop(cache);
     cancel.check()?;
-    let shown = fit_long_edge(&rendered.image, job.settings.proxy_long_edge)?;
+    let tinted = match (&rendered.mask, job.show_selection) {
+        (Some(mask), true) => Some(tint_selection(&rendered.image, mask)),
+        _ => None,
+    };
+    let shown = fit_long_edge(
+        tinted.as_ref().unwrap_or(&rendered.image),
+        job.settings.proxy_long_edge,
+    )?;
     let bytes = io::encode(
         &shown,
         &FormatState {
@@ -800,6 +813,9 @@ fn run_preview(job: &PreviewJob, cancel: &CancelToken) -> Result<Value, EngineEr
         "source_width": rendered.source_width,
         "source_height": rendered.source_height,
         "proxy": rendered.scale < 1.0,
+        // The shown line has a selection. `selection_shown` says it was tinted on the picture.
+        "selection": rendered.mask.is_some(),
+        "selection_shown": tinted.is_some(),
         "scale": rendered.scale,
         "computed": rendered.computed,
         "cache_hit": rendered.resumed_after.is_some(),
@@ -1478,6 +1494,41 @@ mod tests {
         );
         let nothing = call_json(&mut session, json!({"op": "batch"}));
         assert_eq!(nothing["ok"], false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_selection_is_tinted_red_on_the_preview_and_can_be_turned_off() {
+        let dir =
+            std::env::temp_dir().join(format!("bedabelizer-bridge-tint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_png(&dir.join("t.png"), 8, 8);
+        let mut session = Session::new();
+        call_json(
+            &mut session,
+            json!({"op": "insert", "fn": "rect", "params": {"rect": [0, 0, 4, 8]}}),
+        );
+        call_json(&mut session, json!({"op": "insert", "fn": "select_rect"}));
+        let shown = call_json(
+            &mut session,
+            json!({"op": "open_image", "path": dir.join("t.png")}),
+        );
+        assert_eq!(shown["preview"]["selection"], true);
+        assert_eq!(shown["preview"]["selection_shown"], true);
+        let plain = call_json(
+            &mut session,
+            json!({"op": "preview", "show_selection": false}),
+        );
+        assert_eq!(plain["preview"]["selection"], true);
+        assert_eq!(plain["preview"]["selection_shown"], false);
+        assert_ne!(
+            shown["preview"]["png"], plain["preview"]["png"],
+            "the tint changes the picture"
+        );
+        call_json(&mut session, json!({"op": "select", "index": 0}));
+        let rect = call_json(&mut session, json!({"op": "preview"}));
+        assert_eq!(rect["preview"]["selection"], false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -38,6 +38,9 @@ class _HomePageState extends State<HomePage> {
   bool _previewIsInput = false;
   // The user asked to see the selected line's result instead of its box.
   bool _showResult = false;
+  // Tint the shown line's selection red, and whether the shown line has one.
+  bool _showSelection = true;
+  bool _hasSelection = false;
   final GlobalKey _pictureKey = GlobalKey(debugLabel: 'picture');
   String? _previewLabel;
   String? _banner;
@@ -167,6 +170,7 @@ class _HomePageState extends State<HomePage> {
     return {
       'op': 'preview',
       'quality': quality,
+      'show_selection': _showSelection,
       if (_wantsInputView() && index != null)
         'through': index > 0 ? index - 1 : 'source',
     };
@@ -271,6 +275,8 @@ class _HomePageState extends State<HomePage> {
       'op': 'preview',
       'quality': 'proxy',
       'through': index > 0 ? index - 1 : 'source',
+      // The colors picked must be the picture's, not the selection tint.
+      'show_selection': false,
     });
     final png = reply?['preview']?['png'];
     final bytes = png is String ? base64Decode(png) : null;
@@ -565,6 +571,7 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _preview = base64Decode(png);
       _previewIsInput = input;
+      _hasSelection = preview['selection'] == true;
       final shown = Size(
         (preview['width'] as num? ?? 0).toDouble(),
         (preview['height'] as num? ?? 0).toDouble(),
@@ -1608,6 +1615,21 @@ class _HomePageState extends State<HomePage> {
                 child: Row(
                   children: [
                     Expanded(child: _previewTitle()),
+                    if (_hasSelection)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: FilterChip(
+                          key: const Key('show-selection'),
+                          avatar: const Icon(Icons.highlight_alt, size: 16),
+                          label: const Text('Show selection'),
+                          tooltip: 'Tint the selected pixels red',
+                          selected: _showSelection,
+                          onSelected: (on) {
+                            setState(() => _showSelection = on);
+                            unawaited(_loadPreview());
+                          },
+                        ),
+                      ),
                     if (_wantsInputView() ||
                         _showResult && _selectedLineMovesPixels())
                       FilterChip(
