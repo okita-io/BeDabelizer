@@ -349,8 +349,12 @@ pub fn scale_pixel_params(params: &[Param], values: &Params, scale: f64) -> Para
         let scaled = match (&param.ty, value) {
             (ParamType::Int { min, .. }, Value::Number(number)) => number.as_f64().map(|v| {
                 let scaled = (v * scale).round() as i64;
-                // Sizes stay at least 1 px. Offsets (a negative minimum) keep their sign.
-                Value::from(if *min < 0 { scaled } else { scaled.max(1) })
+                // Sizes stay at least 1 px. A stored 0 stays 0, and offsets keep their sign.
+                Value::from(if *min < 0 || v == 0.0 {
+                    scaled
+                } else {
+                    scaled.max(1)
+                })
             }),
             (ParamType::Float { .. }, Value::Number(number)) => {
                 number.as_f64().map(|v| Value::from(v * scale))

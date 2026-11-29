@@ -43,6 +43,15 @@ pub fn register(registry: &mut Registry) -> Result<()> {
         ops.push(Box::new(Scale(anchor)));
     }
     ops.push(Box::new(CropAspect));
+    crate::geometry::register(&mut ops);
+    crate::warp::register(&mut ops);
+    crate::values::register(&mut ops);
+    crate::selection::register(&mut ops);
+    crate::color::register(&mut ops);
+    crate::filters::register(&mut ops);
+    crate::composite::register(&mut ops);
+    crate::metadata::register(&mut ops);
+    crate::flow::register(&mut ops);
     for op in ops {
         registry.push(op)?;
     }
@@ -91,7 +100,7 @@ struct CropAspect;
 struct Flatten;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Anchor {
+pub(crate) enum Anchor {
     TopLeft,
     Top,
     TopRight,
@@ -116,7 +125,7 @@ impl Anchor {
         Self::BottomRight,
     ];
 
-    fn catalog(self) -> (&'static str, &'static str) {
+    pub(crate) fn catalog(self) -> (&'static str, &'static str) {
         match self {
             Self::TopLeft => ("scale_tl", "Scale (top left)"),
             Self::Top => ("scale_t", "Scale (top)"),
@@ -130,7 +139,7 @@ impl Anchor {
         }
     }
 
-    fn parse(text: &str) -> Result<Self> {
+    pub(crate) fn parse(text: &str) -> Result<Self> {
         Ok(match text {
             "top_left" => Self::TopLeft,
             "top" => Self::Top,
@@ -151,7 +160,7 @@ impl Anchor {
     }
 
     /// The pixel that stays fixed. Even sizes use the pixel just before the midpoint.
-    fn pixel(self, width: u32, height: u32) -> (i64, i64) {
+    pub(crate) fn pixel(self, width: u32, height: u32) -> (i64, i64) {
         let along = |edge: u32, place: Place| match place {
             Place::Start => 0,
             Place::Middle => i64::from(edge) / 2,
@@ -508,7 +517,7 @@ fn pct(value: f64, size: u32) -> i64 {
     (value / 100.0 * f64::from(size)).round() as i64
 }
 
-fn crop_pixels(
+pub(crate) fn crop_pixels(
     image: &Image,
     x: i64,
     y: i64,
@@ -699,7 +708,7 @@ impl Operation for Scale {
     }
 }
 
-fn anchor_param() -> Param {
+pub(crate) fn anchor_param() -> Param {
     Param::choices(
         "anchor",
         &[

@@ -43,6 +43,8 @@ struct Entry {
     format_name: String,
     bytes: u64,
     last_used: u64,
+    /// This line ended the run, so lines below it must not be rendered from here.
+    halted: bool,
 }
 
 /// A decoded source image, kept until a different source is opened. A proxy slot holds
@@ -212,6 +214,7 @@ pub fn render(
             break;
         }
     }
+    let halted = resume.as_ref().is_some_and(|(_, entry)| entry.halted);
     if !keys.is_empty() {
         if resume.is_some() {
             cache.hits += 1;
@@ -250,9 +253,9 @@ pub fn render(
     let mut computed = 0;
     let mut stored = Vec::new();
     let mut outcome = Ok(());
-    if !keys.is_empty() && start < keys.len() {
+    let mut output = OutputState::default();
+    if !keys.is_empty() && start < keys.len() && !halted {
         let source = source_info(path, &format_name);
-        let mut output = OutputState::default();
         let mut saves = Vec::new();
         outcome = run_lines(
             stack,
@@ -278,6 +281,11 @@ pub fn render(
         );
     }
     // Keep what finished, whether or not the render ran to the end.
+    let halted_at = output
+        .skip_rule
+        .is_some()
+        .then(|| stored.last().map(|(index, _, _)| *index))
+        .flatten();
     for (index, stored_image, produced) in stored {
         cache.insert(
             keys[index],
@@ -289,6 +297,7 @@ pub fn render(
                 format_name: format_name.clone(),
                 bytes: 0,
                 last_used: 0,
+                halted: halted_at == Some(index),
             },
         );
     }
@@ -416,6 +425,10 @@ fn line_keys(
     source_key.hash(&mut hasher);
     let mut keys = Vec::with_capacity(last + 1);
     for (index, line) in stack.lines().iter().enumerate().take(last + 1) {
+        if line.func == "note" {
+            keys.push(hasher.finish());
+            continue;
+        }
         line.func.hash(&mut hasher);
         line.enabled.hash(&mut hasher);
         alerted.contains(&line.id).hash(&mut hasher);
@@ -935,5 +948,22 @@ mod tests {
         assert_eq!(err.code, ErrorCode::Cancelled);
         assert_eq!(cache.stats().entries, 0);
         assert_eq!(cache.stats().bytes, 0, "the source was never decoded");
+    }
+
+    #[test]
+    fn a_note_leaves_later_prefix_hashes_unchanged() {
+        let registry = builtin_registry();
+        let alerted = std::collections::HashSet::new();
+        let mut with_note = Stack::new();
+        with_note.insert_below("flip_h", Params::new());
+        with_note.insert_below("note", Params::new());
+        with_note.insert_below("flip_v", Params::new());
+        let mut without = Stack::new();
+        without.insert_below("flip_h", Params::new());
+        without.insert_below("flip_v", Params::new());
+        let with_keys = line_keys(&with_note, &registry, &alerted, 7, Some(2));
+        let without_keys = line_keys(&without, &registry, &alerted, 7, Some(1));
+        assert_eq!(with_keys[2], without_keys[1]);
+        assert_eq!(with_keys[1], with_keys[0]);
     }
 }

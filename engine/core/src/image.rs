@@ -18,6 +18,8 @@ pub enum AlphaMode {
 pub struct Metadata {
     pub exif: Option<Vec<u8>>,
     pub icc: Option<Vec<u8>>,
+    /// Pixels per inch, written into the EXIF resolution tags. `None` leaves them alone.
+    pub dpi: Option<(u32, u32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -277,6 +279,66 @@ impl Image {
         Ok(self.derived(width, height, buf))
     }
 
+    /// Paint this image onto a new canvas at `origin`, filling the rest with `fill`.
+    pub fn place(
+        &self,
+        width: u32,
+        height: u32,
+        origin_x: i64,
+        origin_y: i64,
+        fill: [u8; 4],
+    ) -> Result<Self> {
+        if width == 0 || height == 0 {
+            return Err(EngineError::new(
+                ErrorCode::ParamInvalid,
+                "canvas width and height must be at least 1",
+            ));
+        }
+        let buf = match self.buf.as_ref() {
+            Buffer::U8(pixels) => Buffer::U8(place_channels(
+                self.placement(pixels, width, height, origin_x, origin_y, fill),
+            )),
+            Buffer::U16(pixels) => Buffer::U16(place_channels(self.placement(
+                pixels,
+                width,
+                height,
+                origin_x,
+                origin_y,
+                fill.map(|channel| u16::from(channel) * 257),
+            ))),
+            Buffer::F32(pixels) => Buffer::F32(place_channels(self.placement(
+                pixels,
+                width,
+                height,
+                origin_x,
+                origin_y,
+                fill.map(|channel| f32::from(channel) / 255.0),
+            ))),
+        };
+        Ok(self.derived(width, height, buf))
+    }
+
+    fn placement<'a, T: Copy>(
+        &'a self,
+        src: &'a [T],
+        width: u32,
+        height: u32,
+        origin_x: i64,
+        origin_y: i64,
+        fill: [T; 4],
+    ) -> Place<'a, T> {
+        Place {
+            src,
+            src_w: self.width,
+            src_h: self.height,
+            dst_w: width,
+            dst_h: height,
+            origin_x,
+            origin_y,
+            fill,
+        }
+    }
+
     /// Copy pixels to a new canvas. `src_at` maps a destination pixel to a source
     /// pixel. `None`, and any source coordinate outside the image, becomes transparent.
     #[must_use]
@@ -315,6 +377,35 @@ impl Image {
         self.derived(width, height, buf)
     }
 
+    /// Multiply each pixel's alpha by `coverage` (clamped to 0..=1). Color channels stay put.
+    #[must_use]
+    pub fn scale_alpha(&self, coverage: impl Fn(u32, u32) -> f64) -> Self {
+        let scale = |alpha: f64, factor: f64, max: f64| {
+            (alpha * factor.clamp(0.0, 1.0)).round().clamp(0.0, max)
+        };
+        let buf = match self.buf.as_ref() {
+            Buffer::U8(pixels) => Buffer::U8(scale_alpha(
+                pixels,
+                self.width,
+                &coverage,
+                |alpha, factor| scale(f64::from(alpha), factor, 255.0) as u8,
+            )),
+            Buffer::U16(pixels) => Buffer::U16(scale_alpha(
+                pixels,
+                self.width,
+                &coverage,
+                |alpha, factor| scale(f64::from(alpha), factor, 65535.0) as u16,
+            )),
+            Buffer::F32(pixels) => Buffer::F32(scale_alpha(
+                pixels,
+                self.width,
+                &coverage,
+                |alpha, factor| (alpha * (factor as f32).clamp(0.0, 1.0)).clamp(0.0, 1.0),
+            )),
+        };
+        self.derived(self.width, self.height, buf)
+    }
+
     /// Mirror the image without changing the channel depth.
     #[must_use]
     pub fn flipped(&self, horizontal: bool) -> Self {
@@ -342,6 +433,22 @@ impl Image {
         let i = ((y * self.width + x) * 4) as usize;
         [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
     }
+}
+
+fn scale_alpha<T: Copy>(
+    src: &[T],
+    width: u32,
+    coverage: &impl Fn(u32, u32) -> f64,
+    mix: impl Fn(T, f64) -> T,
+) -> Vec<T> {
+    let mut out = src.to_vec();
+    let width = width as usize;
+    for (index, pixel) in out.chunks_exact_mut(4).enumerate() {
+        let x = (index % width) as u32;
+        let y = (index / width) as u32;
+        pixel[3] = mix(pixel[3], coverage(x, y));
+    }
+    out
 }
 
 fn crop_slice<T: Copy>(src: &[T], stride: usize, rect: (usize, usize, usize, usize)) -> Vec<T> {
@@ -377,6 +484,41 @@ fn remap_channels<T: Copy + Default>(
             let from = ((sy * src_w + sx) * 4) as usize;
             let to = ((y * dst_w + x) * 4) as usize;
             out[to..to + 4].copy_from_slice(&src[from..from + 4]);
+        }
+    }
+    out
+}
+
+struct Place<'a, T> {
+    src: &'a [T],
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+    origin_x: i64,
+    origin_y: i64,
+    fill: [T; 4],
+}
+
+fn place_channels<T: Copy>(place: Place<'_, T>) -> Vec<T> {
+    let mut out = Vec::with_capacity(
+        usize::try_from(place.dst_w).unwrap_or(0) * usize::try_from(place.dst_h).unwrap_or(0) * 4,
+    );
+    for _ in 0..u64::from(place.dst_w) * u64::from(place.dst_h) {
+        out.extend_from_slice(&place.fill);
+    }
+    for y in 0..place.src_h {
+        for x in 0..place.src_w {
+            let dx = place.origin_x + i64::from(x);
+            let dy = place.origin_y + i64::from(y);
+            if dx < 0 || dy < 0 || dx >= i64::from(place.dst_w) || dy >= i64::from(place.dst_h) {
+                continue;
+            }
+            let from = ((y * place.src_w + x) * 4) as usize;
+            let to = ((u32::try_from(dy).unwrap_or(0) * place.dst_w
+                + u32::try_from(dx).unwrap_or(0))
+                * 4) as usize;
+            out[to..to + 4].copy_from_slice(&place.src[from..from + 4]);
         }
     }
     out

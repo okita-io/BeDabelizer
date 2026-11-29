@@ -5,21 +5,33 @@
 
 pub mod batch;
 pub mod cancel;
+#[cfg(test)]
+mod catalog_accept;
+mod color;
+mod composite;
 pub mod conformance;
 pub mod control;
 pub mod describe;
 pub mod error;
+mod exif;
+mod filters;
+mod flow;
+mod geometry;
 pub mod image;
 pub mod io;
+mod metadata;
 pub mod ops;
 pub mod output;
 pub mod params;
 pub mod pipeline;
 pub mod preview;
 pub mod registry;
+mod selection;
 pub mod settings;
 pub mod stack;
 pub mod value;
+mod values;
+mod warp;
 
 pub use batch::{BatchControl, BatchRequest, Report, run_batch, run_batch_with};
 pub use cancel::CancelToken;

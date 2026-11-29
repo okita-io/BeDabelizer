@@ -22,7 +22,7 @@ Parallel work: after M1, M2, M4 and M5 can proceed in parallel, as can the UI tr
 | M2 Stack model | T-2.1 to T-2.5 | todo |
 | M3 Pipeline | T-3.1 to T-3.5 | todo |
 | M4 Image I/O and output | T-4.1 to T-4.7 | todo |
-| M5 Native operations | T-5.10 done; T-5.1 doing (turns, move, scale, aspect crop); T-5.2 to T-5.9 todo | doing |
+| M5 Native operations | T-5.10 done; T-5.1 doing; T-5.2 doing (text still open); T-5.3 doing; T-5.4 doing; T-5.5 doing; T-5.6 doing; T-5.7 doing; T-5.8 doing; T-5.9 todo | doing |
 | M6 Optional backends | T-6.1 to T-6.5 | todo |
 | M7 Batch | T-7.1 to T-7.6 | todo |
 | M8 Command line | T-8.1 to T-8.2 | todo |
@@ -256,7 +256,7 @@ Parallel work: after M1, M2, M4 and M5 can proceed in parallel, as can the UI tr
 Every operation task follows the template in SPEC 8.3 and the rules in SPEC section 6. In the tables, "Accept" lists additions to the template. Ids use `_px`, `_pct` and similar suffixes for variants.
 
 ### T-5.1 Geometry (Needs: T-1.4, T-3.1)
-- **Status**: doing. Landed besides the first-slice resize, crop, and flip: `rot_90cw`, `rot_90ccw`, `rot_180`, `move_px`, `move_pct`, the nine `scale_*` anchors, and `crop_aspect`. The rest of this table is still open.
+- **Status**: doing. Every geometry id is registered. Cargo tests cover the four resampling filters on a flat field, Lanczos on a checkerboard, aspect-preserving resize modes, the out-of-bounds clamp and fail matrix, all eight orientation tags, expand-size at 45 degrees, mirror symmetry, and a clamped corner radius.
 
 | Operation (ids) | Accept |
 | --- | --- |
@@ -277,6 +277,8 @@ Every operation task follows the template in SPEC 8.3 and the rules in SPEC sect
 
 ### T-5.2 Values (Needs: T-1.3, T-5.1 for rect helpers)
 
+- **Status**: doing. Every value id, including `text`, is registered. Box averages use linear light, a missing metadata field returns an empty string and a warning, and date patterns use a strftime subset. `crop_content` reports its rect.
+
 | Operation (ids) | Accept |
 | --- | --- |
 | Color from coordinate (`color_at_point`, `color_at_input`) | Returns the pixel at the point, clamped. Alerts if the input variant has no `Point`. |
@@ -290,6 +292,8 @@ Every operation task follows the template in SPEC 8.3 and the rules in SPEC sect
 | Text (`text`), Original filename (`name_with_ext`, `name_no_ext`), Read metadata (`meta_field`), Date taken (`date_taken`) | Missing metadata returns an empty string and sets a warning (not an alert). Date patterns follow strftime. |
 
 ### T-5.3 Selection (Needs: T-1.3, T-5.2)
+
+- **Status**: doing. The selection ids are registered. HSV hue wraps, an ellipse stays within 1 percent of its area, brightness edges are inclusive, invert twice restores the mask, smooth fills a one-pixel hole, specks at the size limit are removed, and a tie for the largest region keeps the first in scan order.
 
 | Operation (ids) | Accept |
 | --- | --- |
@@ -308,6 +312,8 @@ Every operation task follows the template in SPEC 8.3 and the rules in SPEC sect
 
 ### T-5.4 Color and tone (Needs: T-1.1)
 
+- **Status**: doing. Native color and tone ids are registered, including a CMYK mode that reports ImageMagick as required. Every one of them blends a half mask halfway between the original and the full result. Equalize and auto contrast stretch the used range. Posterize at 256 levels is unchanged. LUT files stay with ffmpeg.
+
 | Operation (ids) | Accept |
 | --- | --- |
 | Brightness and contrast, Exposure, Gamma, Levels, Curves | Identity parameters give identity. Exposure of +1 stop doubles linear light (golden). Levels and Curves clamp. Curves interpolation is monotone for monotone points. |
@@ -325,6 +331,8 @@ All of these accept the optional `Mask` input and pass the "no mask" and "half m
 
 ### T-5.5 Filters and effects (Needs: T-1.1)
 
+- **Status**: doing. Native filter ids are registered. ImageMagick and ffmpeg variants (oil paint, charcoal, wave, swirl, deband, wavelet, `hqdn3d`) stay out. A fixed-radius Gaussian or box blur stays under 12 times the cost when the image has four times the pixels.
+
 | Operation (ids) | Accept |
 | --- | --- |
 | Blur (`blur_gauss`, `blur_box`, `blur_motion`, `blur_radial`) | Radius 0 is identity. A single white pixel spreads to a symmetric kernel summing to the original value within 1 level. Border handling is edge-clamped and documented. Time is linear in image size. |
@@ -336,6 +344,8 @@ All of these accept the optional `Mask` input and pass the "no mask" and "half m
 
 ### T-5.6 Compositing and annotation (Needs: T-1.1, T-5.1)
 
+- **Status**: doing. Native compositing ids are registered. Text uses the bundled bitmap font, or an installed Arial or DejaVu file, with no network fetch. A missing glyph is skipped and warned.
+
 | Operation (ids) | Accept |
 | --- | --- |
 | Add text (`add_text`) | Renders bundled default font and system fonts. Position by anchor and offset. Unicode (including right-to-left and emoji fallback) renders without missing-glyph boxes for the bundled font's coverage and records a warning otherwise. Text color, outline and shadow have goldens. Font files are located without a network call. |
@@ -345,6 +355,8 @@ All of these accept the optional `Mask` input and pass the "no mask" and "half m
 
 ### T-5.7 Metadata (Needs: T-4.2)
 
+- **Status**: doing. Strip, DPI, profile, and field operations are registered. GPS is removed by clearing its pointer so the other EXIF tags stay. DPI and fields are written into EXIF and read back from the encoded file.
+
 | Operation | Accept |
 | --- | --- |
 | Strip metadata (`strip_all`, `strip_gps`, `strip_exif`) | Written file has no matching tags (checked by reading back). Other tags survive for the partial variants. |
@@ -353,6 +365,8 @@ All of these accept the optional `Mask` input and pass the "no mask" and "half m
 | Set metadata field | Field present on read back. Accepts a `String` input. |
 
 ### T-5.8 Flow control (Needs: T-3.1)
+
+- **Status**: doing. Skip rules end the run for that file, later lines do not run, and the batch report uses `skipped_by_rule`. A note does not change pixels or later preview hashes.
 
 | Operation | Accept |
 | --- | --- |

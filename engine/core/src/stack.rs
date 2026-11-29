@@ -366,7 +366,12 @@ impl Stack {
             return None;
         };
         let id = &self.lines[position].id;
-        produced.get(id).and_then(|slots| slots.get(slot)).cloned()
+        produced.get(id).and_then(|slots| {
+            slots
+                .get(slot)
+                .cloned()
+                .or_else(|| slots.values().find(|value| value.kind() == kind).cloned())
+        })
     }
 
     pub fn to_json(&self) -> Result<String> {

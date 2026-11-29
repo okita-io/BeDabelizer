@@ -93,6 +93,11 @@ impl Ctx<'_> {
         self.produced.insert(slot.to_owned(), value);
     }
 
+    /// Record a note that does not stop the line. Missing metadata uses this.
+    pub fn warn(&mut self, message: impl Into<String>) {
+        self.output.warnings.push(message.into());
+    }
+
     fn param(&self, key: &str) -> Result<&crate::params::Param> {
         self.spec
             .param_named(key)
@@ -109,6 +114,9 @@ pub trait Operation: Send + Sync {
 pub struct RunResult {
     pub image: Image,
     pub saves: Vec<SaveRecord>,
+    /// Set when a skip rule ended the run. Lines after that rule did not run.
+    pub skipped: Option<String>,
+    pub warnings: Vec<String>,
 }
 
 /// Values lines have produced so far, by line id then slot name.
@@ -192,6 +200,9 @@ pub(crate) fn run_lines(
             state.saves.push(saved);
         }
         after_line(index, state.image, state.produced);
+        if state.output.skip_rule.is_some() {
+            break;
+        }
     }
     Ok(())
 }
@@ -248,5 +259,10 @@ pub fn execute(
         &CancelToken::new(),
         &mut |_, _, _| {},
     )?;
-    Ok(RunResult { image, saves })
+    Ok(RunResult {
+        image,
+        saves,
+        skipped: output.skip_rule,
+        warnings: output.warnings,
+    })
 }

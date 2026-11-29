@@ -46,8 +46,10 @@ pub fn decode(path: &Path, settings: &Settings) -> Result<(Image, String)> {
     let orientation = decoder
         .orientation()
         .map_or(1, |orientation| orientation.to_exif());
+    let exif = decoder.exif_metadata().ok().flatten();
     let metadata = Metadata {
-        exif: decoder.exif_metadata().ok().flatten(),
+        dpi: exif.as_deref().and_then(crate::exif::dpi),
+        exif,
         icc: decoder.icc_profile().ok().flatten(),
     };
     let dynamic = DynamicImage::from_decoder(decoder).map_err(decode_err)?;
@@ -161,8 +163,8 @@ fn attach_metadata<E: ImageEncoder>(encoder: &mut E, image: &Image) {
     if let Some(icc) = &image.metadata.icc {
         let _ = encoder.set_icc_profile(icc.clone());
     }
-    if let Some(exif) = &image.metadata.exif {
-        let _ = encoder.set_exif_metadata(exif.clone());
+    if let Some(exif) = crate::exif::for_save(&image.metadata) {
+        let _ = encoder.set_exif_metadata(exif);
     }
 }
 

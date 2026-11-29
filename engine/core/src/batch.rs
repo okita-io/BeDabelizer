@@ -413,6 +413,15 @@ fn process_one(
         None,
     ) {
         Ok(result) => {
+            if let Some(rule) = result.skipped {
+                return FileReport {
+                    source: candidate.path.clone(),
+                    status: FileStatus::SkippedByRule,
+                    outputs: Vec::new(),
+                    message: Some(rule),
+                    code: None,
+                };
+            }
             let actions = result.saves.iter().map(|save| save.action);
             FileReport {
                 source: candidate.path.clone(),

@@ -119,6 +119,10 @@ pub struct FormatState {
 pub struct OutputState {
     pub name: NameState,
     pub format: Option<FormatState>,
+    /// Notes from a line that still produced a value, such as a missing metadata field.
+    pub warnings: Vec<String>,
+    /// The skip rule that ended this run, when one matched.
+    pub skip_rule: Option<String>,
 }
 
 impl OutputState {
@@ -327,6 +331,7 @@ mod tests {
                 lossless: false,
                 background: Rgba::new(255, 255, 255, 255),
             }),
+            ..OutputState::default()
         };
         assert_eq!(
             output_file_name(&state, "photo.png", "photo", "png", 0),
@@ -347,6 +352,7 @@ mod tests {
         let state = OutputState {
             name: name.clone(),
             format: None,
+            ..OutputState::default()
         };
         assert_eq!(
             output_file_name(&state, "a.png", "a", "png", 0),
@@ -393,6 +399,7 @@ mod tests {
                 lossless: false,
                 background: Rgba::new(255, 255, 255, 255),
             }),
+            ..OutputState::default()
         };
         assert_eq!(
             output_file_name(&state, "photo.png", "photo", "png", 0),
