@@ -103,10 +103,12 @@ fn center(width: u32, height: u32) -> (f64, f64) {
 fn bounding_size(width: u32, height: u32, degrees: f64) -> (u32, u32) {
     let (sin, cos) = degrees.to_radians().sin_cos();
     let (sin, cos) = (sin.abs(), cos.abs());
-    let w = (f64::from(width) * cos + f64::from(height) * sin)
+    // A quarter turn of 4x2 is exactly 2x4, but sin(90 degrees) is not exactly 1 in floating
+    // point and a bare ceil would round that up to a whole extra pixel.
+    let w = (f64::from(width) * cos + f64::from(height) * sin - 1e-6)
         .ceil()
         .max(1.0);
-    let h = (f64::from(width) * sin + f64::from(height) * cos)
+    let h = (f64::from(width) * sin + f64::from(height) * cos - 1e-6)
         .ceil()
         .max(1.0);
     (w as u32, h as u32)
@@ -141,7 +143,9 @@ impl Operation for Shear {
         let horizontal = self.0;
         let (width, height) = (ctx.image.width(), ctx.image.height());
         let span = if horizontal { height } else { width };
-        let extra = (factor.abs() * f64::from(span.saturating_sub(1))).ceil() as u32;
+        let extra = (factor.abs() * f64::from(span.saturating_sub(1)) - 1e-6)
+            .ceil()
+            .max(0.0) as u32;
         let (canvas_w, canvas_h) = if horizontal {
             (width.saturating_add(extra), height)
         } else {
@@ -166,10 +170,26 @@ impl Operation for Shear {
 impl Operation for Perspective {
     fn spec(&self) -> OpSpec {
         geometry("perspective", "Perspective", "perspective")
-            .param(Param::point("top_left", [0.0, 0.0]).label("Top left"))
-            .param(Param::point("top_right", [1.0, 0.0]).label("Top right"))
-            .param(Param::point("bottom_right", [1.0, 1.0]).label("Bottom right"))
-            .param(Param::point("bottom_left", [0.0, 1.0]).label("Bottom left"))
+            .param(
+                Param::point("top_left", [0.0, 0.0])
+                    .pixels()
+                    .label("Top left"),
+            )
+            .param(
+                Param::point("top_right", [1.0, 0.0])
+                    .pixels()
+                    .label("Top right"),
+            )
+            .param(
+                Param::point("bottom_right", [1.0, 1.0])
+                    .pixels()
+                    .label("Bottom right"),
+            )
+            .param(
+                Param::point("bottom_left", [0.0, 1.0])
+                    .pixels()
+                    .label("Bottom left"),
+            )
     }
 
     fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {

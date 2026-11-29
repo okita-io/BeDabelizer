@@ -342,4 +342,60 @@ mod tests {
             "{failures:?}"
         );
     }
+
+    #[test]
+    fn parameters_measured_in_pixels_are_declared_so_proxy_previews_scale_them() {
+        let registry = crate::ops::builtin_registry();
+        let scaled = [
+            ("blur_gauss", "radius"),
+            ("blur_motion", "radius"),
+            ("sharpen_unsharp", "radius"),
+            ("denoise_median", "radius"),
+            ("dilate", "radius"),
+            ("glow", "radius"),
+            ("drop_shadow", "dx"),
+            ("drop_shadow", "blur"),
+            ("add_text", "font"),
+            ("add_text", "dx"),
+            ("add_text", "outline"),
+            ("watermark_image", "margin"),
+            ("sel_grow_px", "radius"),
+            ("sel_soften", "radius"),
+            ("sel_border", "width"),
+            ("point", "point"),
+            ("rect", "rect"),
+            ("color_at_point", "point"),
+            ("color_box_avg_rect", "rect"),
+            ("perspective", "top_left"),
+            ("crop_px", "rect"),
+            ("move_px", "dx"),
+        ];
+        for (id, key) in scaled {
+            let spec = registry
+                .spec(id)
+                .unwrap_or_else(|| panic!("{id} is missing"));
+            let param = spec
+                .param_named(key)
+                .unwrap_or_else(|| panic!("{id}.{key} is missing"));
+            assert!(
+                param.pixels,
+                "{id}.{key} counts pixels and must be marked .pixels()"
+            );
+        }
+        for id in ["sel_fill_holes", "sel_remove_specks"] {
+            let spec = registry.spec(id).unwrap();
+            assert!(
+                spec.param_named("max").unwrap().pixel_area,
+                "{id}.max counts pixels of area"
+            );
+        }
+        for (id, key) in [("set_dpi", "x"), ("set_dpi", "y"), ("blur_gauss", "seed")] {
+            if let Some(param) = registry
+                .spec(id)
+                .and_then(|spec| spec.param_named(key).cloned())
+            {
+                assert!(!param.pixels, "{id}.{key} does not scale with the image");
+            }
+        }
+    }
 }

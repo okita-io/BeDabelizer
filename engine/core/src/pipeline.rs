@@ -192,7 +192,14 @@ pub(crate) fn run_lines(
             produced: BTreeMap::new(),
             saved: None,
         };
+        let was_deep = ctx.image.is_rgba16();
         op.run(&mut ctx)?;
+        if was_deep && !ctx.image.is_rgba16() {
+            ctx.warn(format!(
+                "{} worked in 8-bit, so the 16-bit image was converted",
+                spec.name
+            ));
+        }
         if !ctx.produced.is_empty() {
             state.produced.insert(line.id.clone(), ctx.produced);
         }

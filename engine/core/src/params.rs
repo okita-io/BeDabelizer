@@ -18,6 +18,9 @@ pub struct Param {
     pub help: &'static str,
     /// The value is measured in source pixels, so a proxy render scales it.
     pub pixels: bool,
+    /// The value counts pixels (an area, not a length), so a proxy scales it by the square
+    /// of the factor.
+    pub pixel_area: bool,
 }
 
 /// The sixteen parameter types from the specification.
@@ -226,7 +229,15 @@ impl Param {
             required: false,
             help: "",
             pixels: false,
+            pixel_area: false,
         }
+    }
+
+    /// Mark this parameter as an area counted in pixels, such as the size of a speck.
+    #[must_use]
+    pub fn pixel_area(mut self) -> Self {
+        self.pixel_area = true;
+        self
     }
 
     /// Mark this parameter as a pixel measurement. Proxy previews scale it by the same
@@ -342,39 +353,51 @@ pub fn scale_pixel_params(params: &[Param], values: &Params, scale: f64) -> Para
     if (scale - 1.0).abs() < f64::EPSILON {
         return out;
     }
-    for param in params.iter().filter(|param| param.pixels) {
+    for param in params
+        .iter()
+        .filter(|param| param.pixels || param.pixel_area)
+    {
         let Some(value) = values.get(param.key) else {
             continue;
         };
+        let factor = if param.pixel_area {
+            scale * scale
+        } else {
+            scale
+        };
         let scaled = match (&param.ty, value) {
-            (ParamType::Int { min, .. }, Value::Number(number)) => number.as_f64().map(|v| {
-                let scaled = (v * scale).round() as i64;
-                // Sizes stay at least 1 px. A stored 0 stays 0, and offsets keep their sign.
-                Value::from(if *min < 0 || v == 0.0 {
-                    scaled
-                } else {
-                    scaled.max(1)
-                })
+            (ParamType::Int { .. }, Value::Number(number)) => number.as_f64().map(|v| {
+                // A positive size never rounds down to nothing. Zero and negative values
+                // (an offset to the left, a padding of none) keep their meaning.
+                let scaled = (v * factor).round() as i64;
+                Value::from(if v >= 1.0 { scaled.max(1) } else { scaled })
             }),
             (ParamType::Float { .. }, Value::Number(number)) => {
-                number.as_f64().map(|v| Value::from(v * scale))
+                number.as_f64().map(|v| Value::from(v * factor))
+            }
+            (ParamType::Font { .. }, Value::Object(map)) => {
+                let mut map = map.clone();
+                if let Some(size) = map.get("size").and_then(Value::as_f64) {
+                    map.insert("size".to_owned(), Value::from(size * factor));
+                }
+                Some(Value::Object(map))
             }
             (
                 ParamType::Rect { .. } | ParamType::Size { .. } | ParamType::Point { .. },
                 Value::Array(items),
             ) => {
-                let is_extent = !matches!(param.ty, ParamType::Point { .. });
                 let scaled: Vec<Value> = items
                     .iter()
                     .enumerate()
                     .map(|(index, item)| {
-                        let v = item.as_f64().unwrap_or(0.0) * scale;
-                        let size_slot = match param.ty {
+                        let v = item.as_f64().unwrap_or(0.0) * factor;
+                        let extent = match param.ty {
                             ParamType::Rect { .. } => index >= 2,
-                            _ => is_extent,
+                            ParamType::Size { .. } => true,
+                            _ => false,
                         };
                         let rounded = v.round();
-                        Value::from(if size_slot { rounded.max(1.0) } else { rounded })
+                        Value::from(if extent { rounded.max(1.0) } else { rounded })
                     })
                     .collect();
                 Some(Value::Array(scaled))
@@ -836,5 +859,41 @@ mod tests {
         );
         assert_eq!(scaled.get("percent"), Some(&serde_json::json!(50)));
         assert_eq!(scale_pixel_params(&params, &values, 1.0), values);
+    }
+
+    #[test]
+    fn scaling_keeps_zero_and_negative_values_and_scales_areas_and_fonts() {
+        let params = vec![
+            Param::int("pad").default_int(0).pixels(),
+            Param::int("dx").default_int(0).pixels(),
+            Param::int("speck").default_int(0).pixel_area(),
+            Param::font("font").pixels(),
+        ];
+        let mut values = Params::new();
+        values.insert("pad", serde_json::json!(0));
+        values.insert("dx", serde_json::json!(-10));
+        values.insert("speck", serde_json::json!(400));
+        values.insert(
+            "font",
+            serde_json::json!({"family": "sans-serif", "size": 40.0, "weight": 400}),
+        );
+        let scaled = scale_pixel_params(&params, &values, 0.5);
+        assert_eq!(
+            scaled.get("pad"),
+            Some(&serde_json::json!(0)),
+            "zero stays zero"
+        );
+        assert_eq!(
+            scaled.get("dx"),
+            Some(&serde_json::json!(-5)),
+            "offsets keep their sign"
+        );
+        assert_eq!(
+            scaled.get("speck"),
+            Some(&serde_json::json!(100)),
+            "areas scale by the square"
+        );
+        assert_eq!(scaled.get("font").unwrap()["size"], 20.0);
+        assert_eq!(scaled.get("font").unwrap()["family"], "sans-serif");
     }
 }

@@ -30,7 +30,10 @@ mod selection;
 pub mod settings;
 pub mod stack;
 pub mod value;
+
 mod values;
+#[cfg(test)]
+mod verify;
 mod warp;
 
 pub use batch::{BatchControl, BatchRequest, Report, run_batch, run_batch_with};

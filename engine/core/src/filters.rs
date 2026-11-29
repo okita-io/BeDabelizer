@@ -75,6 +75,7 @@ fn radius(spec: OpSpec, help: &'static str) -> OpSpec {
     spec.param(
         Param::float("radius")
             .default_num(0.0)
+            .pixels()
             .limit(0.0, 100.0)
             .label("Radius")
             .help(help),
@@ -112,6 +113,7 @@ impl Operation for Filter {
                 .param(
                     Param::float("radius")
                         .default_num(1.0)
+                        .pixels()
                         .limit(0.0, 100.0)
                         .label("Radius"),
                 )
@@ -160,21 +162,24 @@ impl Operation for Filter {
                 "Euclidean radius. 0 is unchanged.",
             ),
             Kind::Shadow => spec("drop_shadow", "Drop shadow", "shadow")
-                .geometry()
+                .geometry_when("expand")
                 .param(
                     Param::int("dx")
+                        .pixels()
                         .default_int(8)
                         .limit(-1000.0, 1000.0)
                         .label("X"),
                 )
                 .param(
                     Param::int("dy")
+                        .pixels()
                         .default_int(8)
                         .limit(-1000.0, 1000.0)
                         .label("Y"),
                 )
                 .param(
                     Param::float("blur")
+                        .pixels()
                         .default_num(4.0)
                         .limit(0.0, 100.0)
                         .label("Blur"),
@@ -191,6 +196,7 @@ impl Operation for Filter {
                 .param(
                     Param::float("radius")
                         .default_num(4.0)
+                        .pixels()
                         .limit(0.0, 100.0)
                         .label("Radius"),
                 )
@@ -210,68 +216,86 @@ impl Operation for Filter {
         let height = ctx.image.height();
         let source = ctx.image.to_rgba8_vec();
         let (mut next, out_w, out_h) = match self.0 {
-            Kind::Gauss => (
-                blur_gauss(&source, width, height, ctx.f64("radius")?),
-                width,
-                height,
-            ),
-            Kind::Box => (
-                blur_box(&source, width, height, ctx.f64("radius")?),
-                width,
-                height,
-            ),
-            Kind::Motion => (
-                blur_motion(
-                    &source,
+            Kind::Gauss => {
+                let radius = ctx.f64("radius")?;
+                (
+                    colorwise(&source, |p| blur_gauss(p, width, height, radius)),
                     width,
                     height,
-                    ctx.f64("radius")?,
-                    ctx.f64("angle")?,
-                ),
-                width,
-                height,
-            ),
-            Kind::Radial => (
-                blur_radial(&source, width, height, ctx.f64("radius")?),
-                width,
-                height,
-            ),
-            Kind::Sharpen => (
-                sharpen(&source, width, height, 1.0, ctx.f64("amount")?, 0.0),
-                width,
-                height,
-            ),
-            Kind::Unsharp => (
-                sharpen(
-                    &source,
+                )
+            }
+            Kind::Box => {
+                let radius = ctx.f64("radius")?;
+                (
+                    colorwise(&source, |p| blur_box(p, width, height, radius)),
                     width,
                     height,
-                    ctx.f64("radius")?,
-                    ctx.f64("amount")?,
-                    0.0,
-                ),
+                )
+            }
+            Kind::Motion => {
+                let (radius, angle) = (ctx.f64("radius")?, ctx.f64("angle")?);
+                (
+                    colorwise(&source, |p| blur_motion(p, width, height, radius, angle)),
+                    width,
+                    height,
+                )
+            }
+            Kind::Radial => {
+                let radius = ctx.f64("radius")?;
+                (
+                    colorwise(&source, |p| blur_radial(p, width, height, radius)),
+                    width,
+                    height,
+                )
+            }
+            Kind::Sharpen => {
+                let amount = ctx.f64("amount")?;
+                (
+                    colorwise(&source, |p| sharpen(p, width, height, 1.0, amount, 0.0)),
+                    width,
+                    height,
+                )
+            }
+            Kind::Unsharp => {
+                let (radius, amount) = (ctx.f64("radius")?, ctx.f64("amount")?);
+                (
+                    colorwise(&source, |p| sharpen(p, width, height, radius, amount, 0.0)),
+                    width,
+                    height,
+                )
+            }
+            Kind::Median => {
+                let radius = ctx.f64("radius")?;
+                (
+                    colorwise(&source, |p| median(p, width, height, radius, false)),
+                    width,
+                    height,
+                )
+            }
+            Kind::Bilateral => {
+                let radius = ctx.f64("radius")?;
+                (
+                    colorwise(&source, |p| bilateral(p, width, height, radius)),
+                    width,
+                    height,
+                )
+            }
+            Kind::Despeckle => (
+                colorwise(&source, |p| median(p, width, height, 1.0, true)),
                 width,
                 height,
             ),
-            Kind::Median => (
-                median(&source, width, height, ctx.f64("radius")?, false),
-                width,
-                height,
-            ),
-            Kind::Bilateral => (
-                bilateral(&source, width, height, ctx.f64("radius")?),
-                width,
-                height,
-            ),
-            Kind::Despeckle => (median(&source, width, height, 1.0, true), width, height),
             Kind::Sobel => (sobel(&source, width, height), width, height),
             Kind::Laplacian => (laplacian(&source, width, height), width, height),
             Kind::Emboss => (emboss(&source, width, height), width, height),
-            Kind::Pixelate => (
-                pixelate(&source, width, height, ctx.i64("block")?.max(1) as u32),
-                width,
-                height,
-            ),
+            Kind::Pixelate => {
+                let block = ctx.i64("block")?.max(1) as u32;
+                (
+                    colorwise(&source, |p| pixelate(p, width, height, block)),
+                    width,
+                    height,
+                )
+            }
             Kind::NoiseUniform => (
                 noise(
                     &source,
@@ -333,6 +357,20 @@ impl Operation for Filter {
         *ctx.image = Image::from_rgba8(out_w, out_h, next)?;
         Ok(())
     }
+}
+
+/// Run a filter that averages neighbours on premultiplied color, so a transparent pixel's
+/// hidden color (usually black) does not darken the edge of what is visible. Opaque images
+/// skip the conversion.
+fn colorwise(source: &[u8], op: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
+    if source.chunks_exact(4).all(|pixel| pixel[3] == 255) {
+        return op(source);
+    }
+    let mut premultiplied = source.to_vec();
+    crate::image::premultiply_u8(&mut premultiplied);
+    let mut out = op(&premultiplied);
+    crate::image::unpremultiply_u8(&mut out);
+    out
 }
 
 fn noise_spec(id: &'static str, name: &'static str) -> OpSpec {
@@ -1057,12 +1095,15 @@ mod tests {
             params.insert("radius", json!(2));
             stack.insert_below("blur_gauss", params);
         });
-        let sum: i32 = blurred
-            .to_rgba8_vec()
-            .chunks_exact(4)
-            .map(|pixel| i32::from(pixel[0]))
-            .sum();
-        assert!((sum - 255).abs() <= 1, "sum {sum}");
+        // The white pixel sits on transparent black. Blurring spreads its opacity, not its
+        // color: the alpha channel keeps the original total, and every pixel that still shows
+        // anything is white, not grey from the hidden black behind it.
+        let out = blurred.to_rgba8_vec();
+        let alpha: i32 = out.chunks_exact(4).map(|pixel| i32::from(pixel[3])).sum();
+        assert!((alpha - 255).abs() <= 8, "alpha sum {alpha}");
+        for pixel in out.chunks_exact(4).filter(|pixel| pixel[3] >= 8) {
+            assert!(pixel[0] >= 250, "a visible pixel went grey: {pixel:?}");
+        }
     }
 
     #[test]

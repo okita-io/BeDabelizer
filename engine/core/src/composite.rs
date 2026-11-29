@@ -99,30 +99,43 @@ impl Operation for AddText {
         spec("add_text", "Add text", "text")
             .input(Slot::optional("text", ValueKind::String))
             .param(Param::text("text", "").label("Text"))
-            .param(Param::font("font").label("Font"))
+            .param(Param::font("font").pixels().label("Font"))
             .param(Param::color("color", [255, 255, 255, 255]).label("Color"))
             .param(anchor_param())
             .param(
                 Param::int("dx")
+                    .pixels()
                     .default_int(0)
                     .limit(-100_000.0, 100_000.0)
                     .label("Offset X"),
             )
             .param(
                 Param::int("dy")
+                    .pixels()
                     .default_int(0)
                     .limit(-100_000.0, 100_000.0)
                     .label("Offset Y"),
             )
             .param(
                 Param::int("outline")
+                    .pixels()
                     .default_int(0)
                     .limit(0.0, 64.0)
                     .label("Outline"),
             )
             .param(Param::color("outline_color", [0, 0, 0, 255]).label("Outline color"))
-            .param(Param::int("shadow_dx").default_int(0).label("Shadow X"))
-            .param(Param::int("shadow_dy").default_int(0).label("Shadow Y"))
+            .param(
+                Param::int("shadow_dx")
+                    .pixels()
+                    .default_int(0)
+                    .label("Shadow X"),
+            )
+            .param(
+                Param::int("shadow_dy")
+                    .pixels()
+                    .default_int(0)
+                    .label("Shadow Y"),
+            )
             .param(Param::color("shadow_color", [0, 0, 0, 128]).label("Shadow color"))
     }
 
@@ -519,6 +532,7 @@ impl Operation for Watermark {
             .param(anchor_param())
             .param(
                 Param::int("margin")
+                    .pixels()
                     .default_int(0)
                     .limit(0.0, 100_000.0)
                     .label("Margin"),

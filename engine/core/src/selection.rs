@@ -515,7 +515,7 @@ impl Operation for MaskEdit {
         let mut spec = mask_out(mask_in(spec(id, name, family)));
         spec = match self.0 {
             Edit::GrowPx | Edit::ShrinkPx => spec.param(
-                Param::float("radius").default_num(0.0).limit(0.0, 10_000.0).label("Radius").help(
+                Param::float("radius").default_num(0.0).limit(0.0, 10_000.0).pixels().label("Radius").help(
                     "Euclidean radius in pixels. 0 is unchanged. A single pixel grows into a disc.",
                 ),
             ),
@@ -525,7 +525,7 @@ impl Operation for MaskEdit {
                 ),
             ),
             Edit::Soften | Edit::Smooth => spec.param(
-                Param::float("radius").default_num(0.0).limit(0.0, 1_000.0).label("Radius").help(
+                Param::float("radius").default_num(0.0).limit(0.0, 1_000.0).pixels().label("Radius").help(
                     "0 is unchanged. Soften is a Gaussian blur. Smooth is a circular majority.",
                 ),
             ),
@@ -535,12 +535,12 @@ impl Operation for MaskEdit {
                 ),
             ),
             Edit::Border => spec.param(
-                Param::int("width").default_int(1).limit(0.0, 10_000.0).label("Width").help(
+                Param::int("width").default_int(1).limit(0.0, 10_000.0).pixels().label("Width").help(
                     "Ring width in pixels. The interior is cleared. 0 is unchanged.",
                 ),
             ),
             Edit::FillHoles | Edit::Specks => spec.param(
-                Param::int("max").default_int(0).limit(0.0, 1_000_000.0).label("Max size").help(
+                Param::int("max").default_int(0).limit(0.0, 1_000_000.0).pixel_area().label("Max size").help(
                     "4-connected regions of this many pixels or fewer. 0 changes nothing. A tie for the largest region keeps the first in scan order.",
                 ),
             ),

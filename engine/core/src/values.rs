@@ -88,6 +88,7 @@ impl Operation for ColorAt {
         } else {
             color_out(spec("color_at_point", "Color from coordinate", "color_at")).param(
                 Param::point("point", [0.0, 0.0])
+                    .pixels()
                     .label("Point")
                     .help("Sampled pixel. Coordinates outside the image are clamped."),
             )
@@ -166,7 +167,7 @@ impl Operation for ColorBox {
             .input(Slot::required("rect", ValueKind::Rect))
         } else {
             color_out(spec("color_box_avg_rect", "Color from box average", "color_box")).param(
-                Param::rect("rect", [0.0, 0.0, 1.0, 1.0])
+                Param::rect("rect", [0.0, 0.0, 1.0, 1.0]).pixels()
                     .label("Box")
                     .help("Averaged in linear light, then converted back to sRGB. The box is clamped to the image."),
             )
@@ -632,7 +633,7 @@ fn rgba(pixel: [u8; 4]) -> Rgba {
 }
 
 /// Apply a small strftime subset to an EXIF `YYYY:MM:DD HH:MM:SS` stamp.
-fn format_date(raw: &str, pattern: &str) -> String {
+pub(crate) fn format_date(raw: &str, pattern: &str) -> String {
     let bytes = raw.as_bytes();
     if bytes.len() < 19 {
         return raw.to_owned();

@@ -423,10 +423,12 @@ fn process_one(
                 };
             }
             let actions = result.saves.iter().map(|save| save.action);
+            let warnings = (!result.warnings.is_empty())
+                .then(|| format!("warning: {}", result.warnings.join("; ")));
             FileReport {
                 source: candidate.path.clone(),
                 status: status_of(actions.clone()),
-                message: skip_message(actions),
+                message: skip_message(actions).or(warnings),
                 outputs: result.saves.into_iter().map(|save| save.path).collect(),
                 code: None,
             }
@@ -454,6 +456,7 @@ fn plan_saves(
 ) -> Result<Vec<PlannedSave>> {
     let mut state = OutputState::default();
     let mut current = Vec::new();
+    let mut exif: Option<Option<Vec<u8>>> = None;
     for (index, line) in stack.lines().iter().enumerate() {
         if !line.enabled {
             continue;
@@ -461,7 +464,7 @@ fn plan_saves(
         match line.func.as_str() {
             "set_name" => {
                 let spec = registry.spec("set_name").expect("set_name is registered");
-                let text = bound_text(stack, registry, index);
+                let text = bound_text(stack, registry, index, candidate, &mut exif);
                 state.apply_name(&spec, &line.params, text)?;
             }
             "set_format" => {
@@ -498,20 +501,81 @@ fn plan_saves(
     Ok(current)
 }
 
-fn bound_text(stack: &Stack, registry: &Registry, index: usize) -> Option<String> {
+/// The String a Set name line reads, worked out before the image runs so the output names
+/// can be planned up front. It covers every operation that produces a String: fixed text,
+/// the original file name, and EXIF fields. EXIF is read from the file once per source and
+/// is taken as gone after a line that strips it.
+fn bound_text(
+    stack: &Stack,
+    registry: &Registry,
+    index: usize,
+    candidate: &Candidate,
+    exif: &mut Option<Option<Vec<u8>>>,
+) -> Option<String> {
     let Ok(Some(position)) =
         crate::stack::find_producer(stack, registry, index, "text", ValueKind::String, false)
     else {
         return None;
     };
     let line = &stack.lines()[position];
-    if line.func != "text" {
-        return None;
-    }
-    match line.params.get("text").and_then(serde_json::Value::as_str) {
-        Some(text) if !text.is_empty() => Some(text.to_owned()),
+    let param = |key: &str| line.params.get(key).and_then(serde_json::Value::as_str);
+    let text = match line.func.as_str() {
+        "text" => param("text").map(ToOwned::to_owned),
+        "name_with_ext" => Some(candidate.file_name.clone()),
+        "name_no_ext" => Some(candidate.stem.clone()),
+        "meta_field" | "date_taken" => {
+            let fields: Vec<&str> = if line.func == "meta_field" {
+                vec![param("field").unwrap_or("ImageDescription")]
+            } else {
+                vec!["DateTimeOriginal", "DateTime"]
+            };
+            // The newest earlier line that strips EXIF or writes one of these fields decides.
+            // A write that reads its value from another line cannot be known here.
+            let decided = stack.lines()[..position].iter().rev().find_map(|earlier| {
+                if !earlier.enabled {
+                    return None;
+                }
+                match earlier.func.as_str() {
+                    "strip_all" | "strip_exif" => Some(None),
+                    "set_meta" => {
+                        let written = earlier
+                            .params
+                            .get("field")
+                            .and_then(serde_json::Value::as_str)?;
+                        if !fields.contains(&written) {
+                            return None;
+                        }
+                        let value = earlier
+                            .params
+                            .get("value")
+                            .and_then(serde_json::Value::as_str);
+                        Some(value.map(ToOwned::to_owned))
+                    }
+                    _ => None,
+                }
+            });
+            let raw = match decided {
+                Some(value) => value,
+                None => exif
+                    .get_or_insert_with(|| io::read_exif(&candidate.path))
+                    .as_deref()
+                    .and_then(|exif| {
+                        fields
+                            .iter()
+                            .find_map(|field| crate::exif::text(exif, field))
+                    }),
+            };
+            if line.func == "meta_field" {
+                raw
+            } else {
+                raw.map(|raw| {
+                    crate::values::format_date(&raw, param("pattern").unwrap_or("%Y-%m-%d"))
+                })
+            }
+        }
         _ => None,
-    }
+    };
+    text.filter(|text| !text.is_empty())
 }
 
 fn writes_path(groups: &[Vec<PlannedSave>], current: &[PlannedSave], path: &Path) -> bool {
@@ -1204,6 +1268,139 @@ mod tests {
         let value = report.to_value();
         assert_eq!(value["written"], 1);
         assert_eq!(value["files"][0]["status"], "written");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_set_name_line_can_take_its_name_from_an_exif_field_and_from_the_file_name() {
+        let root = scratch("string-names");
+        let mut tagged = Image::from_rgba8(2, 2, [1, 2, 3, 255].repeat(4)).unwrap();
+        tagged.metadata.exif = crate::exif::with_text(None, "ImageDescription", "beach");
+        let state = FormatState {
+            format: OutputFormat::Png,
+            quality: 90,
+            lossless: false,
+            background: Rgba::new(255, 255, 255, 255),
+        };
+        std::fs::write(
+            root.join("in/IMG_1.png"),
+            crate::io::encode(&tagged, &state).unwrap(),
+        )
+        .unwrap();
+        let stack = Stack::from_json(
+            r#"{"version":1,"lines":[
+              {"id":"m","fn":"meta_field","params":{"field":"ImageDescription"}},
+              {"id":"n","fn":"set_name","params":{"prefix":"x-"}},
+              {"id":"s","fn":"save","params":{"if_exists":"overwrite"}}]}"#,
+        )
+        .unwrap();
+        let report = run_batch(&request(&root, stack, 1)).unwrap();
+        assert_eq!(report.failed(), 0, "{}", report.to_text());
+        assert!(
+            root.join("out/x-beach.png").is_file(),
+            "{}",
+            report.to_text()
+        );
+
+        // The original name, taken from the source, works the same way.
+        let stack = Stack::from_json(
+            r#"{"version":1,"lines":[
+              {"id":"m","fn":"name_no_ext"},
+              {"id":"n","fn":"set_name","params":{"suffix":"-copy"}},
+              {"id":"s","fn":"save","params":{"if_exists":"overwrite"}}]}"#,
+        )
+        .unwrap();
+        let report = run_batch(&request(&root, stack, 1)).unwrap();
+        assert_eq!(report.failed(), 0);
+        assert!(
+            root.join("out/IMG_1-copy.png").is_file(),
+            "{}",
+            report.to_text()
+        );
+
+        // A line that strips EXIF first leaves nothing to read, so the original name stays.
+        let stack = Stack::from_json(
+            r#"{"version":1,"lines":[
+              {"id":"x","fn":"strip_exif"},
+              {"id":"m","fn":"meta_field","params":{"field":"ImageDescription"}},
+              {"id":"n","fn":"set_name","params":{"prefix":"z-"}},
+              {"id":"s","fn":"save","params":{"if_exists":"overwrite"}}]}"#,
+        )
+        .unwrap();
+        run_batch(&request(&root, stack, 1)).unwrap();
+        assert!(root.join("out/z-IMG_1.png").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_planned_name_follows_a_set_meta_line_and_a_depth_drop_is_reported() {
+        let root = scratch("set-meta-name");
+        write_image(&root.join("in/p.png"), [1, 2, 3], OutputFormat::Png);
+        let stack = Stack::from_json(
+            r#"{"version":1,"lines":[
+              {"id":"w","fn":"set_meta","params":{"field":"ImageDescription","value":"sunset"}},
+              {"id":"m","fn":"meta_field","params":{"field":"ImageDescription"}},
+              {"id":"n","fn":"set_name","params":{"prefix":"v-"}},
+              {"id":"s","fn":"save","params":{"if_exists":"overwrite"}}]}"#,
+        )
+        .unwrap();
+        let report = run_batch(&request(&root, stack, 1)).unwrap();
+        assert_eq!(report.failed(), 0, "{}", report.to_text());
+        assert!(
+            root.join("out/v-sunset.png").is_file(),
+            "{}",
+            report.to_text()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+
+        let root = scratch("depth-warning");
+        let deep =
+            Image::from_rgba16(2, 1, vec![100, 200, 300, 65535, 4000, 5000, 6000, 65535]).unwrap();
+        let state = FormatState {
+            format: OutputFormat::Png,
+            quality: 90,
+            lossless: false,
+            background: Rgba::new(255, 255, 255, 255),
+        };
+        std::fs::write(
+            root.join("in/deep.png"),
+            crate::io::encode(&deep, &state).unwrap(),
+        )
+        .unwrap();
+        let stack = Stack::from_json(
+            r#"{"version":1,"lines":[
+              {"id":"i","fn":"invert_color"},
+              {"id":"s","fn":"save","params":{"if_exists":"overwrite"}}]}"#,
+        )
+        .unwrap();
+        let report = run_batch(&request(&root, stack, 1)).unwrap();
+        assert_eq!(report.written(), 1);
+        let message = report.files[0].message.clone().unwrap_or_default();
+        assert!(
+            message.contains("16-bit"),
+            "the file report says depth was lost: {message:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+
+        // A stack that only rearranges pixels keeps the depth and says nothing.
+        let root = scratch("depth-kept");
+        std::fs::write(
+            root.join("in/deep.png"),
+            crate::io::encode(&deep, &state).unwrap(),
+        )
+        .unwrap();
+        let stack = Stack::from_json(
+            r#"{"version":1,"lines":[
+              {"id":"f","fn":"flip_h"},
+              {"id":"s","fn":"save","params":{"if_exists":"overwrite"}}]}"#,
+        )
+        .unwrap();
+        let report = run_batch(&request(&root, stack, 1)).unwrap();
+        assert!(
+            report.files[0].message.is_none(),
+            "{:?}",
+            report.files[0].message
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

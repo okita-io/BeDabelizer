@@ -62,7 +62,7 @@ fn pad_param(key: &'static str, label: &'static str) -> Param {
 impl Operation for Point {
     fn spec(&self) -> OpSpec {
         values("point", "Point")
-            .param(Param::point("point", [0.0, 0.0]).label("Point"))
+            .param(Param::point("point", [0.0, 0.0]).pixels().label("Point"))
             .output(Slot::required("point", ValueKind::Point))
     }
 
@@ -82,7 +82,11 @@ impl Operation for Point {
 impl Operation for RectOp {
     fn spec(&self) -> OpSpec {
         values("rect", "Rect")
-            .param(Param::rect("rect", [0.0, 0.0, 1.0, 1.0]).label("Box"))
+            .param(
+                Param::rect("rect", [0.0, 0.0, 1.0, 1.0])
+                    .pixels()
+                    .label("Box"),
+            )
             .output(Slot::required("rect", ValueKind::Rect))
     }
 

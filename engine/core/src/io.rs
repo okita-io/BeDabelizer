@@ -72,6 +72,17 @@ pub fn probe_dimensions(path: &Path) -> Option<(u32, u32)> {
         .ok()
 }
 
+/// The EXIF block of an image file, read from its header without decoding the pixels.
+pub fn read_exif(path: &Path) -> Option<Vec<u8>> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut decoder = image::ImageReader::new(std::io::BufReader::new(file))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    decoder.exif_metadata().ok().flatten()
+}
+
 /// Header sniff. `None` means the file is not a format the native decoder knows.
 pub fn sniff_format(path: &Path) -> Option<String> {
     let file = std::fs::File::open(path).ok()?;

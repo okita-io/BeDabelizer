@@ -82,18 +82,8 @@ impl Operation for Strip {
 impl Operation for SetDpi {
     fn spec(&self) -> OpSpec {
         meta("set_dpi", "Set DPI")
-            .param(
-                Param::int("x")
-                    .default_int(72)
-                    .label("Horizontal DPI")
-                    .pixels(),
-            )
-            .param(
-                Param::int("y")
-                    .default_int(72)
-                    .label("Vertical DPI")
-                    .pixels(),
-            )
+            .param(Param::int("x").default_int(72).label("Horizontal DPI"))
+            .param(Param::int("y").default_int(72).label("Vertical DPI"))
     }
 
     fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {

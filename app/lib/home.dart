@@ -417,21 +417,6 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         title: const Text('BeDabelizer'),
         actions: [
-          Tooltip(
-            message: _agentControl
-                ? 'Agents can edit this window. Socket: ${_controlSocket ?? ''}'
-                : 'Let the command line and AI agents edit this window',
-            child: Row(
-              children: [
-                const Text('Allow agents to control this app'),
-                Switch(
-                  key: const Key('agent-control'),
-                  value: _agentControl,
-                  onChanged: _busy ? null : _setAgentControl,
-                ),
-              ],
-            ),
-          ),
           TextButton(onPressed: _busy ? null : _openImage, child: const Text('Open image')),
           TextButton(onPressed: _busy ? null : _openStack, child: const Text('Open stack')),
           TextButton(onPressed: _busy ? null : _saveStack, child: const Text('Save stack')),
@@ -523,6 +508,25 @@ class _HomePageState extends State<HomePage> {
                   itemCount: _lines.length,
                   itemBuilder: (context, index) => _lineTile(index),
                 ),
+        ),
+        const Divider(height: 1),
+        Tooltip(
+          message: _agentControl
+              ? 'Agents can edit this window. Socket: ${_controlSocket ?? ''}'
+              : 'Let the command line and AI agents edit this window',
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+            child: Row(
+              children: [
+                const Expanded(child: Text('Allow agents to control this app')),
+                Switch(
+                  key: const Key('agent-control'),
+                  value: _agentControl,
+                  onChanged: _busy ? null : _setAgentControl,
+                ),
+              ],
+            ),
+          ),
         ),
       ],
     );

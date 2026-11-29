@@ -46,11 +46,11 @@ IDs are stable. Tasks and tests refer to them.
 
 | ID | Requirement |
 | --- | --- |
-| FR-FLOW-1 | An input slot with no explicit binding binds to the nearest enabled line above it that produces the slot's type. |
+| FR-FLOW-1 | An input slot with no explicit binding binds to the nearest enabled line above it that produces the slot's type. An optional `Mask` input is not bound to a mask that a terminal action (delete, fill, mask to alpha) has already used up, so an old selection does not quietly limit a later color tool. An explicit binding still reaches it. |
 | FR-FLOW-2 | An explicit binding names a line id. It is valid only if that line is enabled, above the consumer, and produces the slot's type. |
 | FR-FLOW-3 | Alert `E_NO_PRODUCER`: a required input has no valid producer. |
 | FR-FLOW-4 | Alert `E_BINDING_BROKEN`: an explicit binding points to a line that is missing, disabled, below the consumer, or of the wrong type. |
-| FR-FLOW-5 | Alert `E_MASK_STALE`: a `Mask` consumer is separated from its producer by an enabled line that changes image size or content position (resize, crop, rotate, move, flip, extend canvas, trim, shear, perspective, mirror, tile, round corners, scale from anchor, liquid rescale, deskew). |
+| FR-FLOW-5 | Alert `E_MASK_STALE`: a `Mask` consumer is separated from its producer by an enabled line that changes image size or content position (resize, crop, rotate, move, flip, extend canvas, trim, shear, perspective, mirror, tile, round corners, scale from anchor, liquid rescale, deskew). An operation that changes the canvas only under a setting (drop shadow with Expand) counts only while that setting is on. |
 | FR-FLOW-6 | Alert `E_PARAM_INVALID`: a parameter violates its range, enum or required-ness. |
 | FR-FLOW-7 | Alert `E_BACKEND_MISSING`: the operation's backend is not installed. |
 | FR-FLOW-8 | Alert `E_UNKNOWN_FN`: the operation id is not in the registry. |
@@ -70,7 +70,7 @@ IDs are stable. Tasks and tests refer to them.
 | FR-OP-4 | Operations are pure with respect to the stack. They read the current image, parameters and bound values and write the image and output values. They have no side effects except `Save`. |
 | FR-OP-5 | Operations whose backend is unavailable are hidden from the catalog and shown with an alert in existing stacks. |
 | FR-OP-6 | Operations with an optional `Mask` input (all of Color and tone, all of Filters and effects) apply only where the mask is selected, scaled by mask value. |
-| FR-OP-7 | Images are processed as 8-bit RGBA by default. 16-bit and floating-point sources are preserved where the operation and output format allow, and are otherwise converted with the conversion noted in the operation's doc. |
+| FR-OP-7 | Images are processed as 8-bit RGBA by default. 16-bit and floating-point sources are preserved where the operation and output format allow, and are otherwise converted with the conversion noted in the operation's doc. Operations that only rearrange pixels (flip, rotate, crop, move, extend, tile, mirror, resize, round corners) keep 16-bit depth. Color and filter operations work in 8-bit, so a 16-bit image is converted at that line and the file's batch report says which line did it. |
 | FR-OP-8 | An out-of-bounds geometry parameter is clamped by default. The batch setting "fail the file" turns it into the error `E_OUT_OF_BOUNDS` for that file. |
 
 ### 3.4 Naming and output (FR-OUT)

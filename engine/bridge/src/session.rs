@@ -470,6 +470,7 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
             }
             // Parameters the caller names replace the defaults. Null keeps the default.
             if let Some(given) = value.get("params").and_then(Value::as_object) {
+                reject_unknown_params(&spec, given.keys())?;
                 for (key, item) in given.iter().filter(|(_, item)| !item.is_null()) {
                     params.insert(key, item.clone());
                 }
@@ -521,6 +522,12 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
             let id = required_str(value, "id")?;
             let position = line_position(session, &id)?;
             let mut params = params_from(value.get("params").unwrap_or(&Value::Null));
+            if let (Some(given), Some(spec)) = (
+                value.get("params").and_then(Value::as_object),
+                session.registry.spec(&session.stack.lines()[position].func),
+            ) {
+                reject_unknown_params(&spec, given.keys())?;
+            }
             if value.get("merge").and_then(Value::as_bool).unwrap_or(false) {
                 // Merge onto the current values. A null value drops the key, which puts the
                 // parameter back to its default.
@@ -635,6 +642,33 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
             format!("unknown call \"{op}\""),
         )),
     }
+}
+
+/// A parameter name that the operation does not have is a mistake, and ignoring it would
+/// leave the caller thinking a setting took effect. Stack files keep unknown keys, but
+/// an edit made through the engine is refused.
+fn reject_unknown_params<'a>(
+    spec: &bedabelizer_core::registry::OpSpec,
+    given: impl Iterator<Item = &'a String>,
+) -> Result<(), EngineError> {
+    for key in given {
+        if spec.param_named(key).is_none() {
+            let valid: Vec<&str> = spec.params.iter().map(|param| param.key).collect();
+            return Err(EngineError::param(
+                key,
+                format!(
+                    "{} has no parameter \"{key}\". Its parameters are: {}",
+                    spec.id,
+                    if valid.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        valid.join(", ")
+                    }
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Index of the line with this id, or an error the caller can show.
@@ -1263,5 +1297,34 @@ mod tests {
         assert_eq!(stopped["control"]["running"], false);
         assert!(!std::path::Path::new(&socket).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_misspelled_parameter_is_refused_instead_of_silently_ignored() {
+        let mut session = Session::new();
+        let bad = call_json(
+            &mut session,
+            json!({"op": "insert", "fn": "sel_opacity", "params": {"amount": 50}}),
+        );
+        assert_eq!(bad["ok"], false, "{bad}");
+        assert_eq!(bad["code"], "E_PARAM_INVALID");
+        assert!(
+            bad["message"].as_str().unwrap().contains("opacity"),
+            "the reply names the valid keys: {bad}"
+        );
+        let id = call_json(&mut session, json!({"op": "insert", "fn": "blur_gauss"}))["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let bad = call_json(
+            &mut session,
+            json!({"op": "params", "id": id, "merge": true, "params": {"sigma": 3}}),
+        );
+        assert_eq!(bad["ok"], false);
+        let good = call_json(
+            &mut session,
+            json!({"op": "params", "id": id, "merge": true, "params": {"radius": 3}}),
+        );
+        assert_eq!(good["ok"], true, "{good}");
     }
 }

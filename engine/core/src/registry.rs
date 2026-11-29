@@ -91,6 +91,8 @@ pub struct OpSpec {
     pub inputs: Vec<Slot>,
     pub outputs: Vec<Slot>,
     pub changes_geometry: bool,
+    /// When set, the operation changes the canvas only while this Bool parameter is on.
+    pub geometry_when: Option<&'static str>,
 }
 
 impl OpSpec {
@@ -106,6 +108,7 @@ impl OpSpec {
             inputs: Vec::new(),
             outputs: Vec::new(),
             changes_geometry: false,
+            geometry_when: None,
         }
     }
 
@@ -137,6 +140,33 @@ impl OpSpec {
     pub fn geometry(mut self) -> Self {
         self.changes_geometry = true;
         self
+    }
+
+    /// The operation changes the canvas only while the Bool parameter `key` is on.
+    #[must_use]
+    pub fn geometry_when(mut self, key: &'static str) -> Self {
+        self.changes_geometry = true;
+        self.geometry_when = Some(key);
+        self
+    }
+
+    /// Whether this operation, with these parameters, changes the canvas.
+    #[must_use]
+    pub fn changes_geometry_with(&self, params: &crate::params::Params) -> bool {
+        if !self.changes_geometry {
+            return false;
+        }
+        let Some(key) = self.geometry_when else {
+            return true;
+        };
+        params
+            .get(key)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or_else(|| {
+                self.param_named(key)
+                    .and_then(|param| param.default_json().as_bool())
+                    .unwrap_or(true)
+            })
     }
 
     #[must_use]

@@ -46,6 +46,7 @@ pub fn spec_json(spec: &OpSpec) -> Value {
                 "max": max,
                 "choices": choices,
                 "pixels": param.pixels,
+                "pixel_area": param.pixel_area,
             })
         }).collect::<Vec<_>>(),
     })

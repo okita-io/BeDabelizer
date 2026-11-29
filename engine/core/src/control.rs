@@ -238,17 +238,21 @@ mod imp {
             .set_read_timeout(timeout)
             .map_err(|err| control_error(err.to_string()))?;
         let one_line = request.replace('\n', " ");
-        writeln!(stream, "{one_line}").map_err(|err| control_error(err.to_string()))?;
+        // A server that refuses an oversized line replies and hangs up before the client has
+        // finished writing. The write then fails, but the refusal is still waiting to be read.
+        let write = writeln!(stream, "{one_line}");
         let mut reply = String::new();
-        BufReader::new(stream)
-            .read_line(&mut reply)
-            .map_err(|err| {
-                EngineError::new(
+        let read = BufReader::new(stream).read_line(&mut reply);
+        if reply.is_empty() {
+            if let Err(err) = write {
+                return Err(control_error(err.to_string()));
+            }
+            if let Err(err) = read {
+                return Err(EngineError::new(
                     ErrorCode::Io,
                     format!("no reply from the app at {}: {err}", socket.display()),
-                )
-            })?;
-        if reply.is_empty() {
+                ));
+            }
             return Err(control_error(
                 "the app closed the connection without replying",
             ));

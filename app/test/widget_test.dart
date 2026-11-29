@@ -67,7 +67,8 @@ void main() {
     expect(find.textContaining('flip_h'), findsNothing);
     engine.externalEdit();
     await tester.pumpAndSettle();
-    expect(find.textContaining('flip_h'), findsOneWidget);
+    // The line shows its operation name in more than one place, so any match will do.
+    expect(find.textContaining('flip_h'), findsWidgets);
 
     await tester.tap(find.byKey(const Key('agent-control')));
     await tester.pumpAndSettle();

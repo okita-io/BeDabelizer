@@ -486,7 +486,7 @@ pub(crate) fn find_producer(
             line.enabled
                 && registry
                     .spec(&line.func)
-                    .is_some_and(|spec| spec.changes_geometry)
+                    .is_some_and(|spec| spec.changes_geometry_with(&line.params))
         })
     };
     let line = &stack.lines[index];
@@ -547,6 +547,23 @@ pub(crate) fn find_producer(
             Ok(None)
         };
     };
+    // A mask that a terminal action (delete, fill, mask to alpha) has already used up does
+    // not quietly limit an optional input further down. Name it with an explicit binding to
+    // use it again.
+    if !required && kind == ValueKind::Mask {
+        let spent = stack.lines[position + 1..index].iter().any(|between| {
+            between.enabled
+                && registry.spec(&between.func).is_some_and(|spec| {
+                    spec.inputs
+                        .iter()
+                        .any(|input| input.required && input.ty == kind)
+                        && !spec.outputs_kind(kind)
+                })
+        });
+        if spent {
+            return Ok(None);
+        }
+    }
     if kind == ValueKind::Mask && geometry_between(position) {
         let id = &stack.lines[position].id;
         return Err((
