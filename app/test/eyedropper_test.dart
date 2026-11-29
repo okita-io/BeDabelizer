@@ -717,6 +717,42 @@ void main() {
       root.deleteSync(recursive: true);
     },
   );
+
+  testWidgets('a line whose input comes from another line says so', (
+    tester,
+  ) async {
+    final engine = FfiEngine(background: false);
+    await engine.call({'op': 'new'});
+    await engine.call({'op': 'close_image'});
+    tester.view.physicalSize = const Size(1100, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      BeDabelizerApp(engine: FfiEngine(background: false)),
+    );
+    await _until(tester, find.text('Add an operation to start.'));
+    await _add(tester, 'preset', 'Color preset');
+    await _add(tester, 'extend canvas (pixels)', 'Extend canvas (pixels)');
+    await _until(tester, find.textContaining('color from Color preset'));
+
+    // Once a selection uses the color, the Extend line no longer takes it.
+    await tester.tap(find.text('Color preset').first);
+    await tester.pump(const Duration(milliseconds: 200));
+    await _add(tester, 'color range', 'Select color range');
+    await _until(tester, find.textContaining('tolerance'));
+    String extendSummary() => find
+        .textContaining('left ')
+        .evaluate()
+        .map((element) => (element.widget as Text).data ?? '')
+        .single;
+    expect(extendSummary(), isNot(contains('color from')));
+    expect(
+      find.textContaining('color from Color preset'),
+      findsOneWidget,
+      reason: 'the selection line takes it',
+    );
+  });
 }
 
 Future<void> _add(WidgetTester tester, String query, String name) async {

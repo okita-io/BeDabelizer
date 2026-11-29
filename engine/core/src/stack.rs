@@ -165,6 +165,33 @@ impl Stack {
         });
     }
 
+    /// Which line feeds each input of the line at `index`, as (slot, producer position).
+    /// `None` means the input is empty and the line uses its own setting.
+    #[must_use]
+    pub fn resolved_inputs(
+        &self,
+        registry: &Registry,
+        index: usize,
+    ) -> Vec<(String, Option<usize>)> {
+        let Some(spec) = self
+            .lines
+            .get(index)
+            .and_then(|line| registry.spec(&line.func))
+        else {
+            return Vec::new();
+        };
+        spec.inputs
+            .iter()
+            .map(|slot| {
+                let producer =
+                    find_producer(self, registry, index, slot.name, slot.ty, slot.required)
+                        .ok()
+                        .flatten();
+                (slot.name.to_owned(), producer)
+            })
+            .collect()
+    }
+
     /// Position of the line with this id.
     #[must_use]
     pub fn position_of(&self, id: &str) -> Option<usize> {
@@ -547,10 +574,11 @@ pub(crate) fn find_producer(
             Ok(None)
         };
     };
-    // A mask that a terminal action (delete, fill, mask to alpha) has already used up does
-    // not quietly limit an optional input further down. Name it with an explicit binding to
-    // use it again.
-    if !required && kind == ValueKind::Mask {
+    // A value that a later line has already used up does not quietly feed an optional input
+    // further down. A mask a delete or fill consumed no longer limits a color tool, and a
+    // color a selection or fill consumed no longer replaces an Extend canvas fill. Name the
+    // producer with an explicit binding to use the value again.
+    if !required {
         let spent = stack.lines[position + 1..index].iter().any(|between| {
             between.enabled
                 && registry.spec(&between.func).is_some_and(|spec| {

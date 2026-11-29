@@ -465,8 +465,12 @@ fn stack_load(ctx: &Ctx<'_>, args: &Value) -> Result<Outcome, String> {
 
 fn stack_export(ctx: &Ctx<'_>, args: &Value) -> Result<Outcome, String> {
     let reply = ctx.engine.call(&json!({ "op": "state" }))?;
-    let document =
-        json!({ "version": reply["state"]["version"], "lines": reply["state"]["lines"] });
+    // `fed_by` is the engine's note on bindings it worked out, not part of the document.
+    let mut lines = reply["state"]["lines"].clone();
+    for line in lines.as_array_mut().into_iter().flatten() {
+        line.as_object_mut().map(|map| map.remove("fed_by"));
+    }
+    let document = json!({ "version": reply["state"]["version"], "lines": lines });
     let mut out = json!({ "stack": document });
     if let Some(path) = args.get("path").and_then(Value::as_str) {
         let path = ctx.roots.resolve(path)?;

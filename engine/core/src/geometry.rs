@@ -18,6 +18,8 @@ pub fn register(ops: &mut Vec<Box<dyn Operation>>) {
     ops.push(Box::new(Extend(ExtendMode::Percent)));
     ops.push(Box::new(Extend(ExtendMode::Size)));
     ops.push(Box::new(Extend(ExtendMode::Aspect)));
+    ops.push(Box::new(ResizeCanvas(false)));
+    ops.push(Box::new(ResizeCanvas(true)));
     ops.push(Box::new(MovePoint));
     ops.push(Box::new(Mirror(true)));
     ops.push(Box::new(Mirror(false)));
@@ -344,6 +346,118 @@ fn percent_px(percent: f64, size: u32) -> i64 {
 fn add_px(size: u32, extra: i64) -> Result<u32> {
     u32::try_from(i64::from(size) + extra.max(0))
         .map_err(|_| EngineError::new(ErrorCode::TooLarge, "the extended canvas is too large"))
+}
+
+/// Set the canvas to an exact size in pixels without scaling the picture. The anchor says
+/// which part of the picture keeps its place: a larger canvas adds space on the other
+/// sides, filled with the fill color, and a smaller one cuts the picture away on the other
+/// sides. A size of 0 keeps that side as it is.
+///
+/// `ResizeCanvas(true)` takes the size as a percent of the current size instead.
+struct ResizeCanvas(bool);
+
+impl Operation for ResizeCanvas {
+    fn spec(&self) -> OpSpec {
+        let spec = if self.0 {
+            geometry("canvas_pct", "Resize canvas (percent)", "canvas")
+                .param(
+                    Param::percent("width")
+                        .default_num(100.0)
+                        .limit(1.0, 1000.0)
+                        .label("Width")
+                        .help("New canvas width as a percent of the current width."),
+                )
+                .param(
+                    Param::percent("height")
+                        .default_num(100.0)
+                        .limit(1.0, 1000.0)
+                        .label("Height")
+                        .help("New canvas height as a percent of the current height."),
+                )
+        } else {
+            geometry("canvas_size", "Resize canvas (pixels)", "canvas")
+                .param(
+                    Param::int("width")
+                        .default_int(0)
+                        .limit(0.0, 100_000.0)
+                        .pixels()
+                        .label("Width")
+                        .help("New canvas width in pixels. 0 keeps the current width."),
+                )
+                .param(
+                    Param::int("height")
+                        .default_int(0)
+                        .limit(0.0, 100_000.0)
+                        .pixels()
+                        .label("Height")
+                        .help("New canvas height in pixels. 0 keeps the current height."),
+                )
+        };
+        spec.param(ops::anchor_param())
+            .param(
+                Param::color("background", [0, 0, 0, 0])
+                    .label("Fill")
+                    .help("Color of any new area. A color input overrides this."),
+            )
+            .input(Slot::optional("color", ValueKind::Color))
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
+        let (width, height) = (ctx.image.width(), ctx.image.height());
+        let pick = |value: i64, current: u32| {
+            if value <= 0 {
+                current
+            } else {
+                u32::try_from(value).unwrap_or(u32::MAX)
+            }
+        };
+        let (canvas_w, canvas_h) = if self.0 {
+            // A percent of the current size, rounded, and never below one pixel.
+            let share = |percent: f64, size: u32| {
+                (f64::from(size) * percent / 100.0).round().max(1.0) as u32
+            };
+            (
+                share(ctx.f64("width")?, width),
+                share(ctx.f64("height")?, height),
+            )
+        } else {
+            (
+                pick(ctx.i64("width")?, width),
+                pick(ctx.i64("height")?, height),
+            )
+        };
+        guard_pixels(canvas_w, canvas_h, ctx.settings)?;
+        let anchor = ctx.string("anchor")?;
+        // How far along each axis the anchor sits: 0 at the left or top, 2 at the right or
+        // bottom, 1 in the middle. The picture's offset is that share of the size change,
+        // which is negative when the canvas shrinks.
+        let along_x = if anchor.ends_with("left") {
+            0
+        } else if anchor.ends_with("right") {
+            2
+        } else {
+            1
+        };
+        let along_y = if anchor.starts_with("top") {
+            0
+        } else if anchor.starts_with("bottom") {
+            2
+        } else {
+            1
+        };
+        let origin = |canvas: u32, size: u32, along: i64| {
+            ((i64::from(canvas) - i64::from(size)) * along).div_euclid(2)
+        };
+        let fill = fill_color(ctx)?;
+        *ctx.image = ctx.image.place(
+            canvas_w,
+            canvas_h,
+            origin(canvas_w, width, along_x),
+            origin(canvas_h, height, along_y),
+            [fill.r, fill.g, fill.b, fill.a],
+        )?;
+        Ok(())
+    }
 }
 
 fn place_origin(

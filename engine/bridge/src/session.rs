@@ -834,6 +834,24 @@ fn state(session: &Session) -> Value {
     let alerts = session
         .stack
         .alerts(&session.registry, &Backends::native_only());
+    // Which line feeds each input, so the window can say "fill from Color preset" instead of
+    // a value quietly coming from somewhere else.
+    if let Some(lines) = value["lines"].as_array_mut() {
+        for (index, line) in lines.iter_mut().enumerate() {
+            let fed: serde_json::Map<String, Value> = session
+                .stack
+                .resolved_inputs(&session.registry, index)
+                .into_iter()
+                .filter_map(|(slot, producer)| {
+                    let id = session.stack.lines().get(producer?)?.id.clone();
+                    Some((slot, json!(id)))
+                })
+                .collect();
+            if !fed.is_empty() {
+                line["fed_by"] = Value::Object(fed);
+            }
+        }
+    }
     value["selection"] = json!(session.stack.selection());
     value["undo"] = json!(session.stack.undo_depth());
     value["redo"] = json!(session.stack.redo_depth());
@@ -1530,5 +1548,25 @@ mod tests {
         let rect = call_json(&mut session, json!({"op": "preview"}));
         assert_eq!(rect["preview"]["selection"], false);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_state_says_which_line_feeds_each_input() {
+        let mut session = Session::new();
+        let preset = call_json(
+            &mut session,
+            json!({"op": "insert", "fn": "color_preset", "params": {"color": "red"}}),
+        );
+        let preset = preset["id"].as_str().unwrap().to_owned();
+        let state = call_json(
+            &mut session,
+            json!({"op": "insert", "fn": "extend_px", "params": {"left": 2}}),
+        );
+        let lines = state["state"]["lines"].as_array().unwrap();
+        assert_eq!(lines[1]["fed_by"]["color"], preset.as_str());
+        assert!(lines[0].get("fed_by").is_none());
+        // Loading and saving a stack must not keep the derived field.
+        let saved = session.stack.to_json().unwrap();
+        assert!(!saved.contains("fed_by"), "{saved}");
     }
 }

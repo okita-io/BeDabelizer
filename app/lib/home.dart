@@ -880,7 +880,7 @@ class _HomePageState extends State<HomePage> {
                                 SizedBox(
                                   key: const Key('stack-pane'),
                                   width: stackWidth,
-                                  child: _stackPane(),
+                                  child: _stackPane(block),
                                 ),
                                 MouseRegion(
                                   cursor: SystemMouseCursors.resizeColumn,
@@ -915,7 +915,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                       const Divider(height: 1),
-                      _batchBar(block),
+                      _batchBar(),
                     ],
                   ),
                 ),
@@ -953,12 +953,12 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _stackPane() {
+  Widget _stackPane(String? block) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+          padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
           child: Row(
             children: [
               const Text('Stack'),
@@ -982,7 +982,6 @@ class _HomePageState extends State<HomePage> {
           child: _lines.isEmpty
               ? const Center(child: Text('Add an operation to start.'))
               : ListView.builder(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
                   itemCount: _lines.length,
                   itemBuilder: (context, index) => _lineTile(index),
                 ),
@@ -993,7 +992,7 @@ class _HomePageState extends State<HomePage> {
               ? 'Agents can edit this window. Socket: ${_controlSocket ?? ''}'
               : 'Let the command line and AI agents edit this window',
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+            padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
             child: Row(
               children: [
                 const Expanded(child: Text('Allow agents to control this app')),
@@ -1004,6 +1003,42 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 8, 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  _barCheck(
+                    key: const Key('dry-run'),
+                    label: 'Dry run',
+                    value: _dryRun,
+                    onChanged: (value) => setState(() => _dryRun = value),
+                  ),
+                  const Spacer(),
+                  FilledButton(
+                    key: const Key('run-batch'),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: block == null && !_busy ? _run : null,
+                    child: Text(_dryRun ? 'Dry run' : 'Run'),
+                  ),
+                  if (_batchRunning) ...[
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      key: const Key('cancel-batch'),
+                      onPressed: _cancelBatch,
+                      child: const Text('Cancel'),
+                    ),
+                  ],
+                ],
+              ),
+            ],
           ),
         ),
       ],
@@ -1026,7 +1061,7 @@ class _HomePageState extends State<HomePage> {
     final text = Theme.of(context).textTheme;
     final dim = enabled ? 1.0 : 0.45;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       child: Material(
         color: selected ? scheme.secondaryContainer : scheme.surface,
         shape: RoundedRectangleBorder(
@@ -1169,12 +1204,21 @@ class _HomePageState extends State<HomePage> {
 
   String _summary(Map<String, dynamic> line) {
     final params = line['params'];
-    if (params is! Map || params.isEmpty) {
-      return line['fn'] as String? ?? '';
+    final settings = params is Map && params.isNotEmpty
+        ? params.entries
+              .map((entry) => '${entry.key} ${entry.value}')
+              .join(', ')
+        : line['fn'] as String? ?? '';
+    // Say where an input comes from, so a value from another line is never a surprise.
+    final fed = line['fed_by'];
+    if (fed is! Map || fed.isEmpty) {
+      return settings;
     }
-    return params.entries
-        .map((entry) => '${entry.key} ${entry.value}')
-        .join(', ');
+    final sources = [
+      for (final entry in fed.entries)
+        '${entry.key} from ${_name(_lines.firstWhere((l) => l['id'] == entry.value, orElse: () => const {})['fn'] as String? ?? '?')}',
+    ];
+    return '${sources.join(', ')} · $settings';
   }
 
   bool _selectedLineMovesPixels() {
@@ -1597,10 +1641,15 @@ class _HomePageState extends State<HomePage> {
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: Column(
         children: [
-          _PathField(
-            label: 'Image path',
-            value: _state['image'] as String?,
-            onChanged: (value) => _openImagePath(value),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            child: _PathField(
+              label: 'Image path',
+              value: _state['image'] as String?,
+              onChanged: (value) => _openImagePath(value),
+              // Use the pane's width and wrap, so a long path is shown whole.
+              wide: true,
+            ),
           ),
           if (_preview == null)
             const Expanded(
@@ -1661,87 +1710,131 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _batchBar(String? block) {
+  /// A labeled checkbox kept short enough to sit on one batch-bar line.
+  Widget _barCheck({
+    required Key key,
+    required String label,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Checkbox(
+          key: key,
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          value: value,
+          onChanged: (next) => onChanged(next ?? false),
+        ),
+        Text(label),
+      ],
+    );
+  }
+
+  Widget _batchBar() {
+    // The folder buttons keep one width so the two path fields start at the same place.
+    Widget folderButton(String label, VoidCallback onPressed) => SizedBox(
+      width: 120,
+      child: OutlinedButton(onPressed: onPressed, child: Text(label)),
+    );
     return Padding(
-      padding: const EdgeInsets.all(8),
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        runSpacing: 8,
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          OutlinedButton(
-            onPressed: () => _pickFolder(true),
-            child: const Text('Input folder'),
+          // Each path gets the bar's full width and wraps, so a long path is shown whole.
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              folderButton('Input folder', () => _pickFolder(true)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _PathField(
+                  key: _inputFieldKey,
+                  highlight: _overInput,
+                  wide: true,
+                  label: 'Input path',
+                  value: _input,
+                  onChanged: (value) => setState(() {
+                    _input = value.isEmpty ? null : value;
+                    // Typing a folder by hand means running that folder, not the dropped images.
+                    _pickedList = false;
+                  }),
+                ),
+              ),
+              if (_pickedList) ...[
+                const SizedBox(width: 8),
+                InputChip(
+                  key: const Key('picked-images'),
+                  avatar: const Icon(Icons.photo_library_outlined, size: 16),
+                  label: Text('${_folderImages.length} dropped images'),
+                  tooltip: _output == null
+                      ? 'Run uses only these images and saves each result beside its original'
+                      : 'Run uses only these images',
+                  onDeleted: _clearPickedList,
+                  deleteButtonTooltipMessage: 'Run the input folder instead',
+                ),
+              ],
+              const SizedBox(width: 4),
+              _barCheck(
+                key: const Key('subfolders'),
+                label: 'Subfolders',
+                value: _recursive,
+                onChanged: (value) {
+                  setState(() => _recursive = value);
+                  final folder = _input;
+                  if (_folderImages.isNotEmpty && folder != null) {
+                    unawaited(_openFolder(folder));
+                  }
+                },
+              ),
+            ],
           ),
-          _PathField(
-            key: _inputFieldKey,
-            highlight: _overInput,
-            label: 'Input path',
-            value: _input,
-            onChanged: (value) => setState(() {
-              _input = value.isEmpty ? null : value;
-              // Typing a folder by hand means running that folder, not the dropped images.
-              _pickedList = false;
-            }),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              folderButton('Output folder', () => _pickFolder(false)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _PathField(
+                  wide: true,
+                  label: 'Output path',
+                  value: _output,
+                  onChanged: (value) =>
+                      setState(() => _output = value.isEmpty ? null : value),
+                ),
+              ),
+            ],
           ),
-          if (_pickedList)
-            InputChip(
-              key: const Key('picked-images'),
-              avatar: const Icon(Icons.photo_library_outlined, size: 16),
-              label: Text('${_folderImages.length} dropped images'),
-              tooltip: _output == null
-                  ? 'Run uses only these images and saves each result beside its original'
-                  : 'Run uses only these images',
-              onDeleted: _clearPickedList,
-              deleteButtonTooltipMessage: 'Run the input folder instead',
-            ),
-          OutlinedButton(
-            onPressed: () => _pickFolder(false),
-            child: const Text('Output folder'),
-          ),
-          _PathField(
-            label: 'Output path',
-            value: _output,
-            onChanged: (value) =>
-                setState(() => _output = value.isEmpty ? null : value),
-          ),
-          FilterChip(
-            label: const Text('Subfolders'),
-            selected: _recursive,
-            onSelected: (value) {
-              setState(() => _recursive = value);
-              final folder = _input;
-              if (_folderImages.isNotEmpty && folder != null) {
-                unawaited(_openFolder(folder));
-              }
-            },
-          ),
-          FilterChip(
-            label: const Text('Dry run'),
-            selected: _dryRun,
-            onSelected: (value) => setState(() => _dryRun = value),
-          ),
-          FilledButton(
-            key: const Key('run-batch'),
-            onPressed: block == null && !_busy ? _run : null,
-            child: Text(_dryRun ? 'Dry run' : 'Run'),
-          ),
-          if (_batchRunning)
-            OutlinedButton(
-              key: const Key('cancel-batch'),
-              onPressed: _cancelBatch,
-              child: const Text('Cancel'),
-            ),
-          if (_batchRunning && _batchProgress != null) Text(_batchProgress!),
-          if (block != null && !_batchRunning) Text(block),
-          if (block == null && !_batchRunning && _pickedList && _output == null)
-            const Text(
-              'Results are saved beside the originals.',
-              key: Key('beside-hint'),
+          if (_status(_runBlock()) case final status?)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, left: 128),
+              child: Text(
+                status,
+                key: status == 'Results are saved beside the originals.'
+                    ? const Key('beside-hint')
+                    : null,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
         ],
       ),
     );
+  }
+
+  String? _status(String? block) {
+    if (_batchRunning) {
+      return _batchProgress;
+    }
+    if (block != null) {
+      return block;
+    }
+    if (_pickedList && _output == null) {
+      return 'Results are saved beside the originals.';
+    }
+    return null;
   }
 }
 
@@ -1751,8 +1844,12 @@ class _PathField extends StatefulWidget {
     this.value,
     this.onChanged,
     this.highlight = false,
+    this.wide = false,
     super.key,
   });
+
+  /// Take the full width and wrap a long path onto more lines instead of scrolling it.
+  final bool wide;
 
   final String label;
 
@@ -1790,12 +1887,30 @@ class _PathFieldState extends State<_PathField> {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 280,
+      width: widget.wide ? double.infinity : 280,
       child: TextField(
         controller: _controller,
+        textAlign: TextAlign.start,
+        // A wide field wraps. Enter still finishes the path instead of adding a new line.
+        minLines: 1,
+        maxLines: widget.wide ? 4 : 1,
+        keyboardType: widget.wide ? TextInputType.multiline : null,
+        textInputAction: TextInputAction.done,
+        style: widget.wide ? const TextStyle(fontSize: 13) : null,
         // Only what the user types is reported. A path filled in by a drop is not, so setting
         // the text during a rebuild cannot trigger another update.
-        onChanged: (text) => widget.onChanged?.call(text.trim()),
+        onChanged: (text) {
+          // A path never holds a line break. One pasted or typed is dropped.
+          if (text.contains('\n')) {
+            final flat = text.replaceAll('\n', '');
+            _controller.value = TextEditingValue(
+              text: flat,
+              selection: TextSelection.collapsed(offset: flat.length),
+            );
+            text = flat;
+          }
+          widget.onChanged?.call(text.trim());
+        },
         decoration: InputDecoration(
           labelText: widget.label,
           isDense: true,
@@ -1881,6 +1996,7 @@ class _CatalogDialogState extends State<_CatalogDialog> {
             TextField(
               key: const Key('catalog-search'),
               controller: _search,
+              autofocus: true,
               decoration: const InputDecoration(labelText: 'Search'),
             ),
             const SizedBox(height: 8),
@@ -1956,16 +2072,53 @@ class _OptionsDialog extends StatefulWidget {
 class _OptionsDialogState extends State<_OptionsDialog> {
   late Map<String, dynamic> _values;
   String? _error;
+  bool _closed = false;
 
   @override
   void initState() {
     super.initState();
     _values = Map<String, dynamic>.from(widget.params);
+    HardwareKeyboard.instance.addHandler(_enterApplies);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_enterApplies);
+    super.dispose();
+  }
+
+  /// Enter applies the dialog. A text field would otherwise keep the key, and a
+  /// choices menu that is open still uses Enter to pick its item.
+  bool _enterApplies(KeyEvent event) {
+    if (event is! KeyDownEvent) {
+      return false;
+    }
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
+      return false;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isShiftPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed) {
+      return false;
+    }
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) {
+      return false;
+    }
+    _apply();
+    return true;
   }
 
   List<Map<String, dynamic>> get _params => _maps(widget.spec['params']);
 
   void _apply() {
+    if (_closed || !mounted) {
+      return;
+    }
     final next = <String, dynamic>{};
     for (final param in _params) {
       final key = param['key'] as String;
@@ -1999,6 +2152,7 @@ class _OptionsDialogState extends State<_OptionsDialog> {
         next[key] = value;
       }
     }
+    _closed = true;
     Navigator.pop(context, next);
   }
 

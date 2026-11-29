@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:bedabelizer/engine.dart';
 import 'package:bedabelizer/main.dart';
 import 'package:material_ui/material_ui.dart';
@@ -34,6 +35,19 @@ void main() {
 
     await tester.tap(find.byKey(const Key('add-operation')));
     await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<EditableText>(
+            find.descendant(
+              of: find.byKey(const Key('catalog-search')),
+              matching: find.byType(EditableText),
+            ),
+          )
+          .focusNode
+          .hasFocus,
+      isTrue,
+      reason: 'Search is ready to type as soon as the catalog opens',
+    );
     await tester.enterText(find.byKey(const Key('catalog-search')), 'crop');
     await tester.pump();
     expect(find.text('Resize (percent)'), findsNothing);
@@ -159,6 +173,26 @@ void main() {
     await tester.pumpAndSettle();
     final sent = engine.calls.lastWhere((call) => call['op'] == 'params');
     expect(sent['params']['rect'], [5.0, 6.0, 7.0, 1.0]);
+  });
+
+  testWidgets('enter applies the open options dialog', (tester) async {
+    final engine = _FakeEngine();
+    await tester.pumpWidget(BeDabelizerApp(engine: engine));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('add-operation')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('catalog-search')), 'crop');
+    await tester.pump();
+    await tester.tap(find.text('Crop (pixels)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Options'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'x'), '8');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('Apply'), findsNothing);
+    final sent = engine.calls.lastWhere((call) => call['op'] == 'params');
+    expect(sent['params']['rect'][0], 8.0);
   });
 
   testWidgets('alerts keep Run disabled and explain why', (tester) async {

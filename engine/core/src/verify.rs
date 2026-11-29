@@ -671,6 +671,10 @@ fn proxy_previews_match_the_full_render_for_operations_with_pixel_parameters() {
         ("round_px", json!({ "radius": 60 })),
         ("crop_px", json!({ "rect": [40, 20, 280, 200] })),
         ("resize_px", json!({ "width": 200, "height": 100 })),
+        (
+            "canvas_size",
+            json!({ "width": 320, "height": 340, "anchor": "top_right" }),
+        ),
     ];
     let settings = Settings {
         proxy_long_edge: 100,
@@ -909,4 +913,192 @@ fn a_mask_used_up_by_a_delete_does_not_limit_the_color_tool_after_it() {
         [10, 10, 10, 255],
         "outside the selection is untouched"
     );
+}
+
+#[test]
+fn a_color_used_up_by_a_selection_does_not_replace_a_later_fill() {
+    let image = solid(4, 4, [200, 200, 200, 255]);
+    let clear = json!({ "left": 2, "background": "#00000000" });
+    // The preset is used by the selection, so the Extend fill keeps its own transparent color.
+    let out = run(
+        &image,
+        &[
+            ("color_preset", json!({ "color": "white" })),
+            ("select_color_range", json!({})),
+            ("extend_px", clear.clone()),
+        ],
+    );
+    assert_eq!(out.pixel(0, 0), [0, 0, 0, 0]);
+    // A color made right above the extend, for it, still fills the new area.
+    let out = run(
+        &image,
+        &[
+            ("color_preset", json!({ "color": "#ff0000" })),
+            ("extend_px", clear),
+        ],
+    );
+    assert_eq!(out.pixel(0, 0), [255, 0, 0, 255]);
+}
+
+#[test]
+fn resize_canvas_grows_and_shrinks_around_the_anchor_without_scaling() {
+    let image = grid(4, 2);
+    let center = run(
+        &image,
+        &[("canvas_size", json!({ "width": 8, "height": 4 }))],
+    );
+    assert_eq!((center.width(), center.height()), (8, 4));
+    assert_eq!(
+        center.pixel(2, 1),
+        image.pixel(0, 0),
+        "centred: 2 columns and 1 row of space before"
+    );
+    assert_eq!(
+        center.pixel(0, 0)[3],
+        0,
+        "the new area takes the fill, transparent by default"
+    );
+
+    let corner = run(
+        &image,
+        &[(
+            "canvas_size",
+            json!({ "width": 6, "height": 3, "anchor": "bottom_right" }),
+        )],
+    );
+    assert_eq!(
+        corner.pixel(2, 1),
+        image.pixel(0, 0),
+        "the picture sits in the bottom right"
+    );
+
+    // Smaller than the picture: it is cut away on the sides away from the anchor.
+    let cut = run(
+        &image,
+        &[(
+            "canvas_size",
+            json!({ "width": 2, "height": 1, "anchor": "top_left" }),
+        )],
+    );
+    assert_eq!((cut.width(), cut.height()), (2, 1));
+    assert_eq!(cut.pixel(0, 0), image.pixel(0, 0));
+    assert_eq!(cut.pixel(1, 0), image.pixel(1, 0));
+    let cut = run(
+        &image,
+        &[(
+            "canvas_size",
+            json!({ "width": 2, "height": 2, "anchor": "right" }),
+        )],
+    );
+    assert_eq!(
+        cut.pixel(0, 0),
+        image.pixel(2, 0),
+        "anchored right keeps the right columns"
+    );
+    let cut = run(
+        &image,
+        &[("canvas_size", json!({ "width": 2, "height": 2 }))],
+    );
+    assert_eq!(
+        cut.pixel(0, 0),
+        image.pixel(1, 0),
+        "centred keeps the middle columns"
+    );
+
+    // 0 keeps a side, a fill color is used, and 16-bit pictures keep their depth.
+    let wide = run(
+        &image,
+        &[(
+            "canvas_size",
+            json!({ "width": 6, "height": 0, "background": "#ff0000ff", "anchor": "left" }),
+        )],
+    );
+    assert_eq!((wide.width(), wide.height()), (6, 2));
+    assert_eq!(wide.pixel(5, 0), [255, 0, 0, 255]);
+    assert_eq!(wide.pixel(0, 0), image.pixel(0, 0));
+    let same = run(&image, &[("canvas_size", json!({}))]);
+    assert_eq!(
+        same.to_rgba8_vec(),
+        image.to_rgba8_vec(),
+        "no sizes given changes nothing"
+    );
+    let deep = Image::from_rgba16(2, 2, [1000u16, 2000, 3000, 65535].repeat(4)).unwrap();
+    assert!(
+        run(
+            &deep,
+            &[("canvas_size", json!({ "width": 5, "height": 5 }))]
+        )
+        .is_rgba16()
+    );
+
+    let capped = Settings {
+        max_pixels: 100,
+        ..Settings::default()
+    };
+    let stack = Stack::from_json(
+        &json!({ "version": 1, "lines": [{ "id": "a", "fn": "canvas_size", "params": { "width": 1000, "height": 1000 } }] }).to_string(),
+    )
+    .unwrap();
+    let Err(err) = execute(
+        &stack,
+        &builtin_registry(),
+        &Backends::native_only(),
+        image,
+        &source(),
+        &capped,
+        Vec::new(),
+        false,
+        None,
+    ) else {
+        panic!("a canvas over the pixel cap must be refused");
+    };
+    assert_eq!(err.code, crate::error::ErrorCode::TooLarge);
+}
+
+#[test]
+fn resize_canvas_by_percent_scales_the_canvas_not_the_picture() {
+    let image = grid(4, 2);
+    let same = run(&image, &[("canvas_pct", json!({}))]);
+    assert_eq!(
+        same.to_rgba8_vec(),
+        image.to_rgba8_vec(),
+        "100 percent changes nothing"
+    );
+    let double = run(
+        &image,
+        &[("canvas_pct", json!({ "width": 200, "height": 200 }))],
+    );
+    assert_eq!((double.width(), double.height()), (8, 4));
+    assert_eq!(double.pixel(2, 1), image.pixel(0, 0), "centred, not scaled");
+    let half = run(
+        &image,
+        &[(
+            "canvas_pct",
+            json!({ "width": 50, "height": 100, "anchor": "left" }),
+        )],
+    );
+    assert_eq!((half.width(), half.height()), (2, 2));
+    assert_eq!(
+        half.pixel(1, 0),
+        image.pixel(1, 0),
+        "anchored left keeps the left half"
+    );
+    let tiny = run(
+        &image,
+        &[("canvas_pct", json!({ "width": 1, "height": 1 }))],
+    );
+    assert_eq!(
+        (tiny.width(), tiny.height()),
+        (1, 1),
+        "never below one pixel"
+    );
+    let fill = run(
+        &image,
+        &[(
+            "canvas_pct",
+            json!({ "width": 150, "background": "#00ff00ff", "anchor": "left" }),
+        )],
+    );
+    assert_eq!((fill.width(), fill.height()), (6, 2));
+    assert_eq!(fill.pixel(5, 1), [0, 255, 0, 255]);
 }

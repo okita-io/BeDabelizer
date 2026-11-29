@@ -236,6 +236,7 @@ The catalog below is the target for the first releases. "Variants" are separate 
 | Scale from anchor | center, top left, top right, bottom left, bottom right, top, bottom, left, right | Scales the content by a percent around the anchor. The canvas stays the same size, so scaling up crops and scaling down leaves transparent margin. |
 | Crop | pixels, percent, aspect ratio (anchored), box from `Rect` input, to content bounds | Out-of-bounds boxes are clamped, or fail the file, per the batch setting. |
 | Extend canvas | pixels, percent, to size, to aspect ratio | Fills new area with a `Color` input or a color parameter. |
+| Resize canvas | pixels, percent | Sets the canvas to an exact width and height with one of nine anchors. A bigger canvas adds fill around the picture, a smaller one cuts it. The picture is never scaled. In pixels, 0 keeps a side. In percent, 100 keeps a side. |
 | Move | pixels, percent, to `Point` input | Shifts the content within the canvas. |
 | Flip | horizontal, vertical | |
 | Rotate | 90 clockwise, 90 counterclockwise, 180, any angle (expand canvas), any angle (keep canvas) | |

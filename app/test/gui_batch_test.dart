@@ -573,6 +573,98 @@ void main() {
       root.deleteSync(recursive: true);
     },
   );
+
+  testWidgets('a long image path is shown whole, left aligned and wrapped', (
+    tester,
+  ) async {
+    final engine = FfiEngine(background: false);
+    await engine.call({'op': 'new'});
+    await engine.call({'op': 'close_image'});
+    final root = Directory.systemTemp.createTempSync('bedabelizer-longpath-');
+    final deep = Directory(
+      '${root.path}/${List.filled(6, 'a_rather_long_folder_name').join('/')}',
+    )..createSync(recursive: true);
+    final image = File('${deep.path}/mage_idle_s444_00001_.png')
+      ..writeAsBytesSync(_png(4, 2, [9, 9, 9]));
+
+    tester.view.physicalSize = const Size(1100, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      BeDabelizerApp(engine: FfiEngine(background: false)),
+    );
+    await _until(tester, find.text('Add an operation to start.'));
+    await dragFiles(tester, [image.path]);
+    await _until(tester, find.textContaining('4×2 from 4×2'));
+
+    final field = find.widgetWithText(TextField, image.path);
+    expect(field, findsOneWidget);
+    final pane = tester.getRect(find.byKey(const Key('preview-pane')));
+    final box = tester.getRect(field);
+    expect(
+      box.left - pane.left,
+      lessThan(20),
+      reason: 'left aligned in the pane',
+    );
+    expect(
+      box.width,
+      greaterThan(pane.width - 40),
+      reason: 'uses the pane width',
+    );
+    final text = tester.widget<TextField>(field);
+    expect(
+      text.maxLines,
+      greaterThan(1),
+      reason: 'a long path wraps instead of being cut',
+    );
+    final editable = tester.getRect(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    );
+    expect(
+      editable.height,
+      greaterThan(24),
+      reason: 'this path needs more than one line',
+    );
+
+    // The batch bar's folder paths are wide and wrap the same way, and line up.
+    final input = find.widgetWithText(TextField, 'Input path');
+    final output = find.widgetWithText(TextField, 'Output path');
+    await tester.enterText(input, deep.path);
+    await tester.enterText(output, '${deep.path}/results');
+    await tester.pump();
+    final inBox = tester.getRect(
+      find.widgetWithText(TextField, deep.path).last,
+    );
+    final outBox = tester.getRect(
+      find.widgetWithText(TextField, '${deep.path}/results'),
+    );
+    expect(
+      inBox.left,
+      outBox.left,
+      reason: 'the two paths start at the same place',
+    );
+    expect(
+      inBox.width,
+      greaterThan(600),
+      reason: 'the bar gives the path its width',
+    );
+    expect(
+      tester
+          .widget<TextField>(
+            find.widgetWithText(TextField, '${deep.path}/results'),
+          )
+          .maxLines,
+      greaterThan(1),
+    );
+
+    // A line break pasted into the field is dropped.
+    await tester.enterText(field, 'a\nb');
+    await tester.pump();
+    expect(find.widgetWithText(TextField, 'ab'), findsOneWidget);
+
+    root.deleteSync(recursive: true);
+  });
 }
 
 /// Acts as the operating system dragging files over the window and letting go. The
