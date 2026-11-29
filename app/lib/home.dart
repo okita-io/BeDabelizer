@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:bedabelizer/category_style.dart';
 import 'package:bedabelizer/engine.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
@@ -71,7 +72,10 @@ class _HomePageState extends State<HomePage> {
         if (response['code'] == 'E_CANCELLED') {
           return null;
         }
-        setState(() => _banner = response['message'] as String? ?? 'The engine call failed.');
+        setState(
+          () => _banner =
+              response['message'] as String? ?? 'The engine call failed.',
+        );
         return null;
       }
       final rev = response['rev'];
@@ -186,7 +190,11 @@ class _HomePageState extends State<HomePage> {
     }
     setState(() => _busy = true);
     final seq = ++_previewSeq;
-    final response = await _call({'op': 'open_image', 'path': path, 'quality': 'proxy'});
+    final response = await _call({
+      'op': 'open_image',
+      'path': path,
+      'quality': 'proxy',
+    });
     await _finishPreview(seq, response);
     if (mounted) {
       setState(() => _busy = false);
@@ -198,7 +206,17 @@ class _HomePageState extends State<HomePage> {
       acceptedTypeGroups: const [
         XTypeGroup(
           label: 'images',
-          extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'tga'],
+          extensions: [
+            'png',
+            'jpg',
+            'jpeg',
+            'webp',
+            'gif',
+            'bmp',
+            'tif',
+            'tiff',
+            'tga',
+          ],
         ),
       ],
     );
@@ -325,7 +343,9 @@ class _HomePageState extends State<HomePage> {
       if (!mounted || !_batchRunning || batch is! Map<String, dynamic>) {
         return;
       }
-      setState(() => _batchProgress = '${batch['done']} of ${batch['total']} files');
+      setState(
+        () => _batchProgress = '${batch['done']} of ${batch['total']} files',
+      );
     } catch (_) {
       // A missed poll only delays the counter.
     }
@@ -350,7 +370,10 @@ class _HomePageState extends State<HomePage> {
       _batchProgress = 'Starting';
     });
     _progressTimer?.cancel();
-    _progressTimer = Timer.periodic(const Duration(milliseconds: 200), (_) => _pollProgress());
+    _progressTimer = Timer.periodic(
+      const Duration(milliseconds: 200),
+      (_) => _pollProgress(),
+    );
     final response = await _call({
       'op': 'batch',
       'input': _input,
@@ -375,7 +398,10 @@ class _HomePageState extends State<HomePage> {
           title: const Text('Batch report'),
           content: SingleChildScrollView(child: Text(report)),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
           ],
         ),
       );
@@ -392,7 +418,9 @@ class _HomePageState extends State<HomePage> {
     if (_output == null) {
       return 'Choose an output folder.';
     }
-    final hasSave = _lines.any((line) => line['fn'] == 'save' && line['enabled'] != false);
+    final hasSave = _lines.any(
+      (line) => line['fn'] == 'save' && line['enabled'] != false,
+    );
     if (!hasSave) {
       return 'Add a Save line.';
     }
@@ -417,10 +445,22 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         title: const Text('BeDabelizer'),
         actions: [
-          TextButton(onPressed: _busy ? null : _openImage, child: const Text('Open image')),
-          TextButton(onPressed: _busy ? null : _openStack, child: const Text('Open stack')),
-          TextButton(onPressed: _busy ? null : _saveStack, child: const Text('Save stack')),
-          TextButton(onPressed: _busy ? null : () => _mutate({'op': 'new'}), child: const Text('New')),
+          TextButton(
+            onPressed: _busy ? null : _openImage,
+            child: const Text('Open image'),
+          ),
+          TextButton(
+            onPressed: _busy ? null : _openStack,
+            child: const Text('Open stack'),
+          ),
+          TextButton(
+            onPressed: _busy ? null : _saveStack,
+            child: const Text('Save stack'),
+          ),
+          TextButton(
+            onPressed: _busy ? null : () => _mutate({'op': 'new'}),
+            child: const Text('New'),
+          ),
           IconButton(
             tooltip: 'Undo',
             onPressed: _busy ? null : () => _mutate({'op': 'undo'}),
@@ -439,31 +479,47 @@ class _HomePageState extends State<HomePage> {
             MaterialBanner(
               content: Text(_banner!),
               actions: [
-                TextButton(onPressed: () => setState(() => _banner = null), child: const Text('Dismiss')),
+                TextButton(
+                  onPressed: () => setState(() => _banner = null),
+                  child: const Text('Dismiss'),
+                ),
               ],
             ),
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final stackWidth = (constraints.maxWidth * _stackFraction).clamp(240.0, constraints.maxWidth - 280);
+                final stackWidth = (constraints.maxWidth * _stackFraction)
+                    .clamp(240.0, constraints.maxWidth - 280);
                 return Row(
                   children: [
-                    SizedBox(key: const Key('stack-pane'), width: stackWidth, child: _stackPane()),
+                    SizedBox(
+                      key: const Key('stack-pane'),
+                      width: stackWidth,
+                      child: _stackPane(),
+                    ),
                     MouseRegion(
                       cursor: SystemMouseCursors.resizeColumn,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onHorizontalDragUpdate: (details) {
                           setState(() {
-                            _stackFraction = ((_stackFraction * constraints.maxWidth) + details.delta.dx) /
+                            _stackFraction =
+                                ((_stackFraction * constraints.maxWidth) +
+                                    details.delta.dx) /
                                 constraints.maxWidth;
                             _stackFraction = _stackFraction.clamp(0.18, 0.6);
                           });
                         },
-                        child: const SizedBox(width: 8, child: VerticalDivider(width: 8)),
+                        child: const SizedBox(
+                          width: 8,
+                          child: VerticalDivider(width: 8),
+                        ),
                       ),
                     ),
-                    Expanded(key: const Key('preview-pane'), child: _previewPane()),
+                    Expanded(
+                      key: const Key('preview-pane'),
+                      child: _previewPane(),
+                    ),
                   ],
                 );
               },
@@ -505,6 +561,7 @@ class _HomePageState extends State<HomePage> {
           child: _lines.isEmpty
               ? const Center(child: Text('Add an operation to start.'))
               : ListView.builder(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
                   itemCount: _lines.length,
                   itemBuilder: (context, index) => _lineTile(index),
                 ),
@@ -532,70 +589,171 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// One operation in the stack: a framed row with its group icon, name, a short summary of
+  /// its settings, and the controls that act on it. Kept low so more lines fit on screen.
   Widget _lineTile(int index) {
     final line = _lines[index];
     final id = line['id'] as String? ?? '';
     final fn = line['fn'] as String? ?? '';
     final enabled = line['enabled'] != false;
-    final alert = _alerts.where((item) => item['line_id'] == id).map((item) => item['message']).join('\n');
+    final alert = _alerts
+        .where((item) => item['line_id'] == id)
+        .map((item) => item['message'])
+        .join('\n');
     final selected = _selection == index;
-    return Material(
-      color: selected ? Theme.of(context).colorScheme.secondaryContainer : null,
-      child: InkWell(
-        onTap: () => _mutate({'op': 'select', 'index': index}),
-        onLongPress: () => _edit(line),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Checkbox(
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final dim = enabled ? 1.0 : 0.45;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+      child: Material(
+        color: selected ? scheme.secondaryContainer : scheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(
+            color: alert.isNotEmpty
+                ? scheme.error
+                : selected
+                ? scheme.primary
+                : scheme.outlineVariant,
+            width: selected || alert.isNotEmpty ? 1.5 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _mutate({'op': 'select', 'index': index}),
+          onLongPress: () => _edit(line),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(2, 1, 2, 1),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: Checkbox(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     value: enabled,
-                    onChanged: (value) => _mutate({'op': 'enable', 'id': id, 'enabled': value ?? false}),
+                    onChanged: (value) => _mutate({
+                      'op': 'enable',
+                      'id': id,
+                      'enabled': value ?? false,
+                    }),
                   ),
-                  Expanded(child: Text(_name(fn))),
-                  IconButton(
-                    tooltip: 'Options',
-                    onPressed: () => _edit(line),
-                    icon: const Icon(Icons.tune),
+                ),
+                Opacity(
+                  opacity: dim,
+                  child: CategoryBadge(category: _category(fn)),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Opacity(
+                    opacity: dim,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _name(fn),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.bodySmall?.copyWith(
+                            fontSize: 12.5,
+                            height: 1.15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            if (alert.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 3),
+                                child: Icon(
+                                  Icons.warning_amber_rounded,
+                                  size: 12,
+                                  color: scheme.error,
+                                ),
+                              ),
+                            Expanded(
+                              child: Text(
+                                alert.isEmpty ? _summary(line) : alert,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: text.bodySmall?.copyWith(
+                                  fontSize: 10.5,
+                                  height: 1.15,
+                                  color: alert.isEmpty
+                                      ? scheme.onSurfaceVariant
+                                      : scheme.error,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.only(left: 12, right: 12, bottom: 4),
-                child: Text(alert.isEmpty ? _summary(line) : alert),
-              ),
-              Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Move up',
-                    onPressed: index == 0 ? null : () => _mutate({'op': 'move', 'from': index, 'to': index - 1}),
-                    icon: const Icon(Icons.arrow_upward),
-                  ),
-                  IconButton(
-                    tooltip: 'Move down',
-                    onPressed: index == _lines.length - 1
-                        ? null
-                        : () => _mutate({'op': 'move', 'from': index, 'to': index + 1}),
-                    icon: const Icon(Icons.arrow_downward),
-                  ),
-                ],
-              ),
-            ],
+                ),
+                _lineButton(
+                  'Move up',
+                  Icons.arrow_upward,
+                  index == 0
+                      ? null
+                      : () => _mutate({
+                          'op': 'move',
+                          'from': index,
+                          'to': index - 1,
+                        }),
+                ),
+                _lineButton(
+                  'Move down',
+                  Icons.arrow_downward,
+                  index == _lines.length - 1
+                      ? null
+                      : () => _mutate({
+                          'op': 'move',
+                          'from': index,
+                          'to': index + 1,
+                        }),
+                ),
+                _lineButton('Options', Icons.tune, () => _edit(line)),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
+  /// A small icon button for a stack line.
+  Widget _lineButton(String tooltip, IconData icon, VoidCallback? onPressed) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: 16),
+      iconSize: 16,
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+      style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        minimumSize: const Size(26, 26),
+        padding: EdgeInsets.zero,
+      ),
+    );
+  }
+
+  /// The group an operation belongs to, from the catalog.
+  String? _category(String id) => _spec(id)?['category'] as String?;
+
   String _summary(Map<String, dynamic> line) {
     final params = line['params'];
     if (params is! Map || params.isEmpty) {
       return line['fn'] as String? ?? '';
     }
-    return params.entries.map((entry) => '${entry.key} ${entry.value}').join(', ');
+    return params.entries
+        .map((entry) => '${entry.key} ${entry.value}')
+        .join(', ');
   }
 
   Widget _previewPane() {
@@ -608,7 +766,11 @@ class _HomePageState extends State<HomePage> {
             onChanged: (value) => _openImagePath(value),
           ),
           if (_preview == null)
-            const Expanded(child: Center(child: Text('Open an image to preview the selected line.')))
+            const Expanded(
+              child: Center(
+                child: Text('Open an image to preview the selected line.'),
+              ),
+            )
           else ...[
             if (_previewLabel != null)
               Padding(
@@ -637,17 +799,25 @@ class _HomePageState extends State<HomePage> {
         spacing: 8,
         runSpacing: 8,
         children: [
-          OutlinedButton(onPressed: () => _pickFolder(true), child: const Text('Input folder')),
+          OutlinedButton(
+            onPressed: () => _pickFolder(true),
+            child: const Text('Input folder'),
+          ),
           _PathField(
             label: 'Input path',
             value: _input,
-            onChanged: (value) => setState(() => _input = value.isEmpty ? null : value),
+            onChanged: (value) =>
+                setState(() => _input = value.isEmpty ? null : value),
           ),
-          OutlinedButton(onPressed: () => _pickFolder(false), child: const Text('Output folder')),
+          OutlinedButton(
+            onPressed: () => _pickFolder(false),
+            child: const Text('Output folder'),
+          ),
           _PathField(
             label: 'Output path',
             value: _output,
-            onChanged: (value) => setState(() => _output = value.isEmpty ? null : value),
+            onChanged: (value) =>
+                setState(() => _output = value.isEmpty ? null : value),
           ),
           FilterChip(
             label: const Text('Subfolders'),
@@ -690,7 +860,9 @@ class _PathField extends StatefulWidget {
 }
 
 class _PathFieldState extends State<_PathField> {
-  late final TextEditingController _controller = TextEditingController(text: widget.value ?? '');
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.value ?? '',
+  );
 
   @override
   void initState() {
@@ -730,7 +902,10 @@ List<Map<String, dynamic>> _maps(Object? value) {
   if (value is! List) {
     return [];
   }
-  return value.whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
+  return value
+      .whereType<Map>()
+      .map((item) => Map<String, dynamic>.from(item))
+      .toList();
 }
 
 class _CatalogDialog extends StatefulWidget {
@@ -744,6 +919,7 @@ class _CatalogDialog extends StatefulWidget {
 
 class _CatalogDialogState extends State<_CatalogDialog> {
   String _query = '';
+  String? _group;
   late final TextEditingController _search = TextEditingController()
     ..addListener(() {
       if (_search.text != _query) {
@@ -760,16 +936,27 @@ class _CatalogDialogState extends State<_CatalogDialog> {
   @override
   Widget build(BuildContext context) {
     final query = _query.toLowerCase();
+    final present = widget.catalog
+        .map((spec) => spec['category'] as String?)
+        .toSet();
+    final groups = [
+      ...categoryOrder.where(present.contains),
+      ...present.whereType<String>().where(
+        (name) => !categoryOrder.contains(name),
+      ),
+    ];
     final matches = widget.catalog.where((spec) {
       final id = (spec['id'] as String? ?? '').toLowerCase();
       final name = (spec['name'] as String? ?? '').toLowerCase();
-      return query.isEmpty || id.contains(query) || name.contains(query);
+      final inGroup = _group == null || spec['category'] == _group;
+      return inGroup &&
+          (query.isEmpty || id.contains(query) || name.contains(query));
     }).toList();
     return AlertDialog(
       title: const Text('Add operation'),
       content: SizedBox(
-        width: 420,
-        height: 420,
+        width: 460,
+        height: 460,
         child: Column(
           children: [
             TextField(
@@ -777,13 +964,47 @@ class _CatalogDialogState extends State<_CatalogDialog> {
               controller: _search,
               decoration: const InputDecoration(labelText: 'Search'),
             ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                for (final group in groups)
+                  Tooltip(
+                    message: group,
+                    child: ChoiceChip(
+                      key: Key('group-$group'),
+                      label: Icon(
+                        categoryStyle(group).icon,
+                        size: 16,
+                        color: categoryStyle(group).color,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      selected: _group == group,
+                      onSelected: (on) =>
+                          setState(() => _group = on ? group : null),
+                    ),
+                  ),
+              ],
+            ),
             Expanded(
               child: ListView(
                 children: [
                   for (final spec in matches)
                     ListTile(
-                      title: Text(spec['name'] as String? ?? ''),
-                      subtitle: Text('${spec['category']} · ${spec['id']}'),
+                      dense: true,
+                      visualDensity: VisualDensity.compact,
+                      leading: CategoryBadge(
+                        category: spec['category'] as String?,
+                      ),
+                      title: Text(
+                        spec['name'] as String? ?? '',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      subtitle: Text(
+                        '${spec['category']} · ${spec['id']}',
+                        style: const TextStyle(fontSize: 11),
+                      ),
                       onTap: () => Navigator.pop(context, spec['id'] as String),
                     ),
                 ],
@@ -838,8 +1059,12 @@ class _OptionsDialogState extends State<_OptionsDialog> {
           return;
         }
         next[key] = parsed;
-      } else if (kind == 'rect' || kind == 'point' || kind == 'size' || kind == 'range') {
-        if (value is! List || value.any((item) => double.tryParse('$item') == null)) {
+      } else if (kind == 'rect' ||
+          kind == 'point' ||
+          kind == 'size' ||
+          kind == 'range') {
+        if (value is! List ||
+            value.any((item) => double.tryParse('$item') == null)) {
           setState(() => _error = '${param['label']} needs numbers.');
           return;
         }
@@ -865,14 +1090,22 @@ class _OptionsDialogState extends State<_OptionsDialog> {
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
                 ),
             ],
           ),
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
         FilledButton(onPressed: _apply, child: const Text('Apply')),
       ],
     );
@@ -892,15 +1125,24 @@ class _OptionsDialogState extends State<_OptionsDialog> {
       );
     }
     if (kind == 'enum') {
-      final choices = (param['choices'] as List?)?.map((item) => '$item').toList() ?? [];
+      final choices =
+          (param['choices'] as List?)?.map((item) => '$item').toList() ?? [];
       return DropdownButtonFormField<String>(
-        initialValue: choices.contains('$value') ? '$value' : (choices.isEmpty ? null : choices.first),
+        initialValue: choices.contains('$value')
+            ? '$value'
+            : (choices.isEmpty ? null : choices.first),
         decoration: InputDecoration(labelText: label),
-        items: [for (final choice in choices) DropdownMenuItem(value: choice, child: Text(choice))],
+        items: [
+          for (final choice in choices)
+            DropdownMenuItem(value: choice, child: Text(choice)),
+        ],
         onChanged: (next) => setState(() => _values[key] = next),
       );
     }
-    if (kind == 'rect' || kind == 'point' || kind == 'size' || kind == 'range') {
+    if (kind == 'rect' ||
+        kind == 'point' ||
+        kind == 'size' ||
+        kind == 'range') {
       final count = kind == 'rect' ? 4 : 2;
       final numbers = value is List ? value : List.filled(count, 0);
       return Padding(
@@ -917,7 +1159,9 @@ class _OptionsDialogState extends State<_OptionsDialog> {
                       padding: const EdgeInsets.only(right: 8),
                       child: TextFormField(
                         initialValue: '${numbers.length > i ? numbers[i] : 0}',
-                        decoration: InputDecoration(labelText: ['x', 'y', 'w', 'h'][i]),
+                        decoration: InputDecoration(
+                          labelText: ['x', 'y', 'w', 'h'][i],
+                        ),
                         onChanged: (text) {
                           final next = List<Object?>.from(numbers);
                           while (next.length < count) {

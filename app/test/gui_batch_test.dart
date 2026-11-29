@@ -8,7 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
-  testWidgets('the window runs a real folder batch through the engine', (tester) async {
+  testWidgets('the window runs a real folder batch through the engine', (
+    tester,
+  ) async {
     final root = Directory.systemTemp.createTempSync('bedabelizer-gui-flow-');
     final input = Directory('${root.path}/in')..createSync();
     final output = Directory('${root.path}/out')..createSync();
@@ -19,12 +21,20 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(BeDabelizerApp(engine: FfiEngine(background: false)));
+    await tester.pumpWidget(
+      BeDabelizerApp(engine: FfiEngine(background: false)),
+    );
     await _until(tester, find.text('Add an operation to start.'));
 
-    await tester.enterText(find.widgetWithText(TextField, 'Input path'), input.path);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Input path'),
+      input.path,
+    );
     await tester.pump();
-    await tester.enterText(find.widgetWithText(TextField, 'Output path'), output.path);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Output path'),
+      output.path,
+    );
     await tester.pump();
 
     await _add(tester, 'resize');
@@ -38,9 +48,19 @@ void main() {
     await _until(tester, find.textContaining('percent 50'));
 
     await tester.tap(find.byType(Checkbox).first);
-    await _until(tester, find.byWidgetPredicate((widget) => widget is Checkbox && widget.value == false));
+    await _until(
+      tester,
+      find.byWidgetPredicate(
+        (widget) => widget is Checkbox && widget.value == false,
+      ),
+    );
     await tester.tap(find.byType(Checkbox).first);
-    await _until(tester, find.byWidgetPredicate((widget) => widget is Checkbox && widget.value == true));
+    await _until(
+      tester,
+      find.byWidgetPredicate(
+        (widget) => widget is Checkbox && widget.value == true,
+      ),
+    );
 
     await _add(tester, 'flip');
     await tester.tap(find.text('Flip horizontal'));
@@ -62,7 +82,10 @@ void main() {
     );
     await _until(tester, find.textContaining('2×1 from 4×2'));
 
-    expect(tester.widget<FilledButton>(find.byKey(const Key('run-batch'))).onPressed, isNotNull);
+    expect(
+      tester.widget<FilledButton>(find.byKey(const Key('run-batch'))).onPressed,
+      isNotNull,
+    );
     await tester.tap(find.byKey(const Key('run-batch')));
     await _until(tester, find.text('Batch report'));
 
@@ -70,8 +93,16 @@ void main() {
     expect(written.existsSync(), isTrue);
     final header = written.readAsBytesSync().sublist(0, 24);
     expect(header[0], 0x89);
-    final width = (header[16] << 24) | (header[17] << 16) | (header[18] << 8) | header[19];
-    final height = (header[20] << 24) | (header[21] << 16) | (header[22] << 8) | header[23];
+    final width =
+        (header[16] << 24) |
+        (header[17] << 16) |
+        (header[18] << 8) |
+        header[19];
+    final height =
+        (header[20] << 24) |
+        (header[21] << 16) |
+        (header[22] << 8) |
+        header[23];
     expect(width, 2);
     expect(height, 1);
 
@@ -134,7 +165,11 @@ Future<void> _untilFile(WidgetTester tester, File file) async {
   fail('timed out waiting for ${file.path}');
 }
 
-Future<void> _until(WidgetTester tester, Finder finder, {bool present = true}) async {
+Future<void> _until(
+  WidgetTester tester,
+  Finder finder, {
+  bool present = true,
+}) async {
   for (var i = 0; i < 40; i++) {
     await tester.pump(const Duration(milliseconds: 50));
     final found = finder.evaluate().isNotEmpty;
@@ -160,11 +195,7 @@ List<int> _png(int width, int height, List<int> rgb) {
   final compressed = ZLibEncoder().convert(raw.toBytes());
   final bytes = BytesBuilder();
   bytes.add([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  bytes.add(_chunk('IHDR', [
-    ..._u32(width),
-    ..._u32(height),
-    8, 2, 0, 0, 0,
-  ]));
+  bytes.add(_chunk('IHDR', [..._u32(width), ..._u32(height), 8, 2, 0, 0, 0]));
   bytes.add(_chunk('IDAT', compressed));
   bytes.add(_chunk('IEND', const []));
   return bytes.toBytes();
@@ -172,7 +203,12 @@ List<int> _png(int width, int height, List<int> rgb) {
 
 List<int> _chunk(String tag, List<int> data) {
   final type = tag.codeUnits;
-  return [..._u32(data.length), ...type, ...data, ..._u32(_crc([...type, ...data]))];
+  return [
+    ..._u32(data.length),
+    ...type,
+    ...data,
+    ..._u32(_crc([...type, ...data])),
+  ];
 }
 
 List<int> _u32(int value) => [
@@ -187,7 +223,9 @@ int _crc(List<int> data) {
   for (final byte in data) {
     crc ^= byte;
     for (var bit = 0; bit < 8; bit++) {
-      crc = ((crc & 1) != 0 ? (0xedb88320 ^ (crc >> 1)) : (crc >> 1)) & 0xffffffff;
+      crc =
+          ((crc & 1) != 0 ? (0xedb88320 ^ (crc >> 1)) : (crc >> 1)) &
+          0xffffffff;
     }
   }
   return (crc ^ 0xffffffff) & 0xffffffff;

@@ -45,12 +45,16 @@ class FfiEngine implements Engine {
 /// One synchronous call into the native library. Safe to run on any isolate.
 String _callNative(String libraryPath, String request) {
   final library = DynamicLibrary.open(libraryPath);
-  final call = library.lookupFunction<
-      Pointer<Utf8> Function(Pointer<Utf8>),
-      Pointer<Utf8> Function(Pointer<Utf8>)>('bd_call');
-  final free = library.lookupFunction<Void Function(Pointer<Utf8>), void Function(Pointer<Utf8>)>(
-    'bd_free',
-  );
+  final call = library
+      .lookupFunction<
+        Pointer<Utf8> Function(Pointer<Utf8>),
+        Pointer<Utf8> Function(Pointer<Utf8>)
+      >('bd_call');
+  final free = library
+      .lookupFunction<
+        Void Function(Pointer<Utf8>),
+        void Function(Pointer<Utf8>)
+      >('bd_free');
   final requestPtr = request.toNativeUtf8();
   try {
     final responsePtr = call(requestPtr);
