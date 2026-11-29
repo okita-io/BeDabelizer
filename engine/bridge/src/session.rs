@@ -50,6 +50,7 @@ const READ_ONLY_OPS: &[&str] = &[
     "batch_cancel",
     "preview_cancel",
     "inspect_image",
+    "list_images",
     "info",
     "wait_change",
     "control_start",
@@ -359,11 +360,41 @@ fn batch_cancel() -> String {
     json!({ "ok": true }).to_string()
 }
 
+/// A batch call names either a folder (`input`, and an `output` folder) or a list of images
+/// (`files`). With a list and no `output`, each result is saved next to its original.
 fn batch_request(session: &Session, value: &Value) -> Result<BatchRequest, EngineError> {
+    let files: Vec<PathBuf> = value
+        .get("files")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let output = value
+        .get("output")
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty());
+    let input = value.get("input").and_then(Value::as_str);
+    if files.is_empty() && input.is_none() {
+        return Err(EngineError::new(
+            ErrorCode::Usage,
+            "input or files is required",
+        ));
+    }
+    if files.is_empty() && output.is_none() {
+        return Err(EngineError::new(
+            ErrorCode::Usage,
+            "output is required when running a folder",
+        ));
+    }
     Ok(BatchRequest {
         stack: session.stack.clone(),
-        input: PathBuf::from(required_str(value, "input")?),
-        output: PathBuf::from(required_str(value, "output")?),
+        input: PathBuf::from(input.unwrap_or_default()),
+        output: PathBuf::from(output.unwrap_or_default()),
         settings: session.settings.clone(),
         recursive: value
             .get("recursive")
@@ -374,6 +405,8 @@ fn batch_request(session: &Session, value: &Value) -> Result<BatchRequest, Engin
             .and_then(Value::as_bool)
             .unwrap_or(false),
         allow_no_save: false,
+        beside_sources: !files.is_empty() && output.is_none(),
+        files,
     })
 }
 
@@ -602,6 +635,20 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
             }
         }
         "preview" => Ok(json!({ "preview": preview_now(session, quality_of(value), value)? })),
+        "list_images" => {
+            let folder = PathBuf::from(required_str(value, "path")?);
+            let recursive = value
+                .get("recursive")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let images = bedabelizer_core::list_images(&folder, recursive)?;
+            Ok(json!({
+                "images": images
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>(),
+            }))
+        }
         "close_image" => {
             session.image = None;
             Ok(json!({}))
@@ -746,6 +793,10 @@ fn run_preview(job: &PreviewJob, cancel: &CancelToken) -> Result<Value, EngineEr
         "png": base64(&bytes),
         "width": shown.width(),
         "height": shown.height(),
+        // Size of the picture at the line shown, in that line's own pixels. Coordinates a line
+        // works with (a point, a box) are in this space; `width` is the shown size.
+        "line_width": (f64::from(rendered.image.width()) / rendered.scale).round(),
+        "line_height": (f64::from(rendered.image.height()) / rendered.scale).round(),
         "source_width": rendered.source_width,
         "source_height": rendered.source_height,
         "proxy": rendered.scale < 1.0,
@@ -1357,6 +1408,76 @@ mod tests {
             call_json(&mut session, json!({"op": "preview"}))["preview"],
             Value::Null
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_can_be_listed_for_stepping_through() {
+        let dir =
+            std::env::temp_dir().join(format!("bedabelizer-bridge-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_png(&dir.join("b2.png"), 2, 2);
+        write_png(&dir.join("b10.png"), 2, 2);
+        write_png(&dir.join("a1.png"), 2, 2);
+        let mut session = Session::new();
+        let reply = call_json(&mut session, json!({"op": "list_images", "path": dir}));
+        let names: Vec<String> = reply["images"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|path| {
+                path.as_str()
+                    .unwrap()
+                    .rsplit('/')
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(names, ["a1.png", "b2.png", "b10.png"]);
+        assert_eq!(
+            call_json(
+                &mut session,
+                json!({"op": "list_images", "path": dir.join("a1.png")})
+            )["ok"],
+            false
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_batch_call_with_a_list_and_no_output_saves_beside_the_originals() {
+        let _serial = GLOBAL_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir =
+            std::env::temp_dir().join(format!("bedabelizer-bridge-beside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_png(&dir.join("one.png"), 4, 4);
+        write_png(&dir.join("two.png"), 4, 4);
+        let mut session = Session::new();
+        call_json(
+            &mut session,
+            json!({"op": "insert", "fn": "set_name", "params": {"suffix": "-small"}}),
+        );
+        call_json(&mut session, json!({"op": "insert", "fn": "save"}));
+        let reply = call_json(
+            &mut session,
+            json!({"op": "batch", "files": [dir.join("one.png"), dir.join("two.png")]}),
+        );
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(reply["result"]["written"], 2);
+        assert!(dir.join("one-small.png").is_file() && dir.join("two-small.png").is_file());
+
+        let no_output = call_json(&mut session, json!({"op": "batch", "input": dir}));
+        assert_eq!(
+            no_output["ok"], false,
+            "a folder run still needs an output folder"
+        );
+        let nothing = call_json(&mut session, json!({"op": "batch"}));
+        assert_eq!(nothing["ok"], false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

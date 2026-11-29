@@ -116,7 +116,7 @@ IDs are stable. Tasks and tests refer to them.
 
 | ID | Requirement |
 | --- | --- |
-| FR-BAT-1 | The output directory must differ from the input directory and must not be inside it. The check compares resolved real paths, including symlinks. |
+| FR-BAT-1 | The output directory must differ from the input directory and must not be inside it. The check compares resolved real paths, including symlinks. A run may instead name a list of images (dropped on the window). It processes exactly those, in the order given. With a list and no output folder, each result is saved in its original's folder, and a result that would replace its original is refused before anything is written. A folder run always needs an output folder. |
 | FR-BAT-2 | Files are discovered by content sniffing. Unreadable files are recorded as `skipped_unreadable` with a reason. |
 | FR-BAT-3 | Subfolders are off by default. When on, the source tree is mirrored in the output directory. |
 | FR-BAT-4 | Files run in parallel on a worker pool of N threads. Default N is the number of physical cores. |

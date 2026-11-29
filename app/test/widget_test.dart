@@ -140,6 +140,27 @@ void main() {
     );
   });
 
+  testWidgets('editing both fields of a box keeps both', (tester) async {
+    final engine = _FakeEngine();
+    await tester.pumpWidget(BeDabelizerApp(engine: engine));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('add-operation')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('catalog-search')), 'crop');
+    await tester.pump();
+    await tester.tap(find.text('Crop (pixels)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Options'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'x'), '5');
+    await tester.enterText(find.widgetWithText(TextFormField, 'y'), '6');
+    await tester.enterText(find.widgetWithText(TextFormField, 'w'), '7');
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    final sent = engine.calls.lastWhere((call) => call['op'] == 'params');
+    expect(sent['params']['rect'], [5.0, 6.0, 7.0, 1.0]);
+  });
+
   testWidgets('alerts keep Run disabled and explain why', (tester) async {
     await tester.pumpWidget(BeDabelizerApp(engine: _FakeEngine(alert: true)));
     await tester.pumpAndSettle();

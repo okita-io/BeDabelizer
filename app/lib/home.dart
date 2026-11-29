@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:bedabelizer/category_style.dart';
 import 'package:bedabelizer/engine.dart';
+import 'package:bedabelizer/eyedropper.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// The working window: a stack, a preview, and a batch bar.
@@ -23,11 +24,38 @@ class _HomePageState extends State<HomePage> {
   Map<String, dynamic> _state = {'lines': <dynamic>[], 'alerts': <dynamic>[]};
   List<Map<String, dynamic>> _catalog = [];
   Uint8List? _preview;
+  // Shown size and the size of the picture at the shown line, in that line's pixels.
+  Size? _previewSize;
+  Size? _lineSize;
+  // A point marker being dragged: the setting's key and where it is now, in line pixels.
+  (String, Offset)? _markerDrag;
+  // How far from the marker's centre it was grabbed, so it does not jump to the pointer.
+  Offset _markerGrab = Offset.zero;
+  // A box outline being dragged.
+  _BoxDrag? _boxDrag;
+  // The preview on show is the picture before the selected line (so a crop box can be seen
+  // over what it cuts), not the line's result.
+  bool _previewIsInput = false;
+  // The user asked to see the selected line's result instead of its box.
+  bool _showResult = false;
+  final GlobalKey _pictureKey = GlobalKey(debugLabel: 'picture');
   String? _previewLabel;
   String? _banner;
   String? _input;
   String? _openingPath;
+  // Browsing an opened folder: its images in batch order, and the one on show.
+  List<String> _folderImages = [];
+  int _folderIndex = -1;
+  // True when the images being browsed were dropped as a set. They are then what a run
+  // processes, and with no output folder each result is saved beside its original.
+  bool _pickedList = false;
+  final FocusNode _focus = FocusNode(debugLabel: 'window');
   bool _dragging = false;
+  // Set while the user picks a color from the preview for an options dialog.
+  _Picking? _picking;
+  // True while a drag hovers over the Input path field. A drop there sets the input folder.
+  bool _overInput = false;
+  final GlobalKey _inputFieldKey = GlobalKey(debugLabel: 'input-field');
   String? _output;
   bool _recursive = false;
   bool _dryRun = false;
@@ -107,11 +135,48 @@ class _HomePageState extends State<HomePage> {
   /// Show a quick proxy render now. The full-resolution render follows once edits settle.
   Future<void> _loadPreview() async {
     final seq = ++_previewSeq;
-    final response = await _call({'op': 'preview', 'quality': 'proxy'});
-    await _finishPreview(seq, response);
+    final input = _wantsInputView();
+    final response = await _call(_previewRequest('proxy'));
+    await _finishPreview(seq, response, input: input);
   }
 
-  Future<void> _finishPreview(int seq, Map<String, dynamic>? response) async {
+  /// A line that moves pixels around (a crop, a perspective) has boxes and points that
+  /// refer to the picture before it. To show those, the preview shows that picture instead
+  /// of the line's result, until the user asks for the result.
+  bool _wantsInputView() {
+    if (_showResult) {
+      return false;
+    }
+    final index = _selection;
+    if (index == null || index >= _lines.length) {
+      return false;
+    }
+    final line = _lines[index];
+    final spec = _spec(line['fn'] as String? ?? '');
+    if (spec == null ||
+        spec['changes_geometry'] != true ||
+        line['enabled'] == false) {
+      return false;
+    }
+    return _maps(spec['params'])
+        .any((param) => param['kind'] == 'point' || param['kind'] == 'rect');
+  }
+
+  Map<String, dynamic> _previewRequest(String quality) {
+    final index = _selection;
+    return {
+      'op': 'preview',
+      'quality': quality,
+      if (_wantsInputView() && index != null)
+        'through': index > 0 ? index - 1 : 'source',
+    };
+  }
+
+  Future<void> _finishPreview(
+    int seq,
+    Map<String, dynamic>? response, {
+    bool input = false,
+  }) async {
     if (seq != _previewSeq || !mounted || response == null) {
       // Cancelled, replaced by a newer request, or failed with a banner already shown.
       return;
@@ -124,8 +189,8 @@ class _HomePageState extends State<HomePage> {
       });
       return;
     }
-    _applyPreview(preview);
-    if (preview['proxy'] == true) {
+    _applyPreview(preview, input: input);
+    if (preview['proxy'] == true || input != _wantsInputView()) {
       unawaited(_settleFull(seq));
     }
   }
@@ -137,13 +202,14 @@ class _HomePageState extends State<HomePage> {
     if (seq != _previewSeq || !mounted) {
       return;
     }
-    final response = await _call({'op': 'preview', 'quality': 'full'});
+    final input = _wantsInputView();
+    final response = await _call(_previewRequest('full'));
     if (seq != _previewSeq || !mounted) {
       return;
     }
     final preview = response?['preview'];
     if (preview is Map<String, dynamic>) {
-      _applyPreview(preview);
+      _applyPreview(preview, input: input);
     }
   }
 
@@ -170,30 +236,104 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> _edit(Map<String, dynamic> line) async {
-    final spec = _spec(line['fn'] as String? ?? '');
+  Future<void> _edit(
+    Map<String, dynamic> line, {
+    Map<String, dynamic>? values,
+  }) async {
+    final fn = line['fn'] as String? ?? '';
+    final spec = _spec(fn);
     if (spec == null) {
       return;
     }
-    final params = await showDialog<Map<String, dynamic>>(
+    final result = await showDialog<Object>(
       context: context,
       builder: (context) => _OptionsDialog(
         spec: spec,
-        params: Map<String, dynamic>.from(line['params'] as Map? ?? {}),
+        params:
+            values ?? Map<String, dynamic>.from(line['params'] as Map? ?? {}),
+        canPick: _state['image'] != null,
       ),
     );
-    if (params != null) {
-      await _mutate({'op': 'params', 'id': line['id'], 'params': params});
+    if (result is _PickColor) {
+      await _startPicking(line, result);
+    } else if (result is Map<String, dynamic>) {
+      await _mutate({'op': 'params', 'id': line['id'], 'params': result});
     }
   }
 
-  Future<void> _openImagePath(String path) async {
+  /// Hide the options dialog and let the user click a color in the picture. The picture
+  /// shown is the image as it reaches this line, before the line itself runs, which is the
+  /// one a color for this line should come from.
+  Future<void> _startPicking(Map<String, dynamic> line, _PickColor pick) async {
+    final index = _lines.indexWhere((item) => item['id'] == line['id']);
+    _previewSeq++;
+    final reply = await _call({
+      'op': 'preview',
+      'quality': 'proxy',
+      'through': index > 0 ? index - 1 : 'source',
+    });
+    final png = reply?['preview']?['png'];
+    final bytes = png is String ? base64Decode(png) : null;
+    final image = bytes == null ? null : decodePng(bytes);
+    if (!mounted) {
+      return;
+    }
+    if (bytes == null || image == null) {
+      setState(() => _banner = 'There is no picture to pick a color from.');
+      await _edit(line, values: pick.values);
+      return;
+    }
+    setState(() {
+      _picking = _Picking(
+        line: line,
+        key: pick.key,
+        values: pick.values,
+        png: bytes,
+        image: image,
+        label: index > 0
+            ? 'the image before ${_name(line['fn'] as String? ?? '')}'
+            : 'the original image',
+      );
+    });
+    _focus.requestFocus();
+  }
+
+  /// End picking. With a color, it goes into the options dialog, which opens again.
+  Future<void> _finishPicking(Color? color) async {
+    final picking = _picking;
+    if (picking == null) {
+      return;
+    }
+    setState(() => _picking = null);
+    final values = Map<String, dynamic>.from(picking.values);
+    if (color != null) {
+      values[picking.key] = hexOf(color);
+    }
+    await _loadPreview();
+    if (mounted) {
+      await _edit(picking.line, values: values);
+    }
+  }
+
+  Future<void> _openImagePath(String path, {bool fromFolder = false}) async {
     // The path field reports a change when a drop fills it in. That call arrives while
     // this one is still running, so the same path is not opened twice.
     if (!File(path).existsSync() || path == _openingPath) {
       return;
     }
     _openingPath = path;
+    if (!fromFolder) {
+      // An image picked by hand stays inside the folder being browsed when it is one of its
+      // images. Any other image ends the browsing.
+      final position = _folderImages.indexOf(path);
+      if (position >= 0) {
+        _folderIndex = position;
+      } else {
+        _folderImages = [];
+        _folderIndex = -1;
+        _pickedList = false;
+      }
+    }
     setState(() => _busy = true);
     final seq = ++_previewSeq;
     final response = await _call({
@@ -234,6 +374,135 @@ class _HomePageState extends State<HomePage> {
         _imageExtensions.contains(path.substring(dot + 1).toLowerCase());
   }
 
+  /// Open a folder for browsing. Its first image is previewed through the stack, and the
+  /// left and right arrow keys step through the images in the order a batch would run them.
+  Future<void> _openFolder(String folder) async {
+    final reply = await _call({
+      'op': 'list_images',
+      'path': folder,
+      'recursive': _recursive,
+    });
+    if (reply == null || !mounted) {
+      return;
+    }
+    final images =
+        (reply['images'] as List?)?.cast<String>() ?? const <String>[];
+    setState(() => _input = folder);
+    if (images.isEmpty) {
+      setState(() {
+        _folderImages = [];
+        _folderIndex = -1;
+        _pickedList = false;
+        _banner = 'There are no images in $folder.';
+      });
+      return;
+    }
+    setState(() {
+      _folderImages = images;
+      _folderIndex = 0;
+      _pickedList = false;
+    });
+    _focus.requestFocus();
+    await _openImagePath(images.first, fromFolder: true);
+  }
+
+  /// Browse a set of dropped images. The arrow keys step through them, a run processes
+  /// exactly these, and the input path shows the folder they came from.
+  Future<void> _openImageList(List<String> images) async {
+    setState(() {
+      _folderImages = List.of(images);
+      _folderIndex = 0;
+      _pickedList = true;
+      _input = commonFolder(images);
+    });
+    _focus.requestFocus();
+    await _openImagePath(images.first, fromFolder: true);
+  }
+
+  void _clearPickedList() {
+    setState(() {
+      _pickedList = false;
+      _folderImages = [];
+      _folderIndex = -1;
+    });
+  }
+
+  /// Show the folder's next (`1`) or previous (`-1`) image. The list is a ring: after the
+  /// last image comes the first, and before the first comes the last.
+  Future<void> _step(int delta) async {
+    final count = _folderImages.length;
+    if (count < 2) {
+      return;
+    }
+    final next = (_folderIndex + delta) % count;
+    setState(() => _folderIndex = next);
+    await _openImagePath(_folderImages[next], fromFolder: true);
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (_picking != null &&
+        event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      unawaited(_finishPicking(null));
+      return KeyEventResult.handled;
+    }
+    if (event is KeyUpEvent || _folderImages.length < 2) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.arrowLeft &&
+        key != LogicalKeyboardKey.arrowRight) {
+      return KeyEventResult.ignored;
+    }
+    // Arrows belong to a text field that has the cursor, and to shortcuts with a modifier.
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isShiftPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    final typing = FocusManager.instance.primaryFocus?.context
+        ?.findAncestorWidgetOfExactType<EditableText>();
+    if (typing != null) {
+      return KeyEventResult.ignored;
+    }
+    unawaited(_step(key == LogicalKeyboardKey.arrowRight ? 1 : -1));
+    return KeyEventResult.handled;
+  }
+
+  /// Whether a drag at [global] is over the Input path field.
+  bool _overInputField(Offset global) {
+    final box = _inputFieldKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) {
+      return false;
+    }
+    return box.paintBounds.contains(box.globalToLocal(global));
+  }
+
+  /// Something dropped on the Input path field. A folder becomes the input folder. A file
+  /// makes its own folder the input folder, and that file is the one shown first.
+  Future<void> _dropOnInput(List<String> paths) async {
+    if (paths.isEmpty) {
+      return;
+    }
+    final first = paths.first;
+    final isFolder = FileSystemEntity.isDirectorySync(first);
+    final folder = isFolder ? first : File(first).parent.path;
+    await _openFolder(folder);
+    if (isFolder || !mounted) {
+      return;
+    }
+    final resolved = File(first).resolveSymbolicLinksSync();
+    final position = _folderImages.indexWhere(
+      (image) => image == first || image == resolved,
+    );
+    if (position > 0) {
+      setState(() => _folderIndex = position);
+      await _openImagePath(_folderImages[position], fromFolder: true);
+    }
+  }
+
   /// Files or folders dropped on the window. The first image is previewed through the
   /// stack. A folder with no image beside it becomes the batch input folder.
   Future<void> _handleDrop(List<String> paths) async {
@@ -241,13 +510,17 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final images = paths.where(_looksLikeImage).toList();
+    if (images.length > 1) {
+      await _openImageList(images);
+      return;
+    }
     if (images.isNotEmpty) {
       await _openImagePath(images.first);
       return;
     }
     final folders = paths.where(FileSystemEntity.isDirectorySync).toList();
     if (folders.isNotEmpty) {
-      setState(() => _input = folders.first);
+      await _openFolder(folders.first);
       return;
     }
     setState(
@@ -281,7 +554,7 @@ class _HomePageState extends State<HomePage> {
     await _openImagePath(file.path);
   }
 
-  void _applyPreview(Object? preview) {
+  void _applyPreview(Object? preview, {bool input = false}) {
     if (preview is! Map<String, dynamic>) {
       return;
     }
@@ -291,6 +564,16 @@ class _HomePageState extends State<HomePage> {
     }
     setState(() {
       _preview = base64Decode(png);
+      _previewIsInput = input;
+      final shown = Size(
+        (preview['width'] as num? ?? 0).toDouble(),
+        (preview['height'] as num? ?? 0).toDouble(),
+      );
+      _previewSize = shown;
+      _lineSize = Size(
+        (preview['line_width'] as num? ?? shown.width).toDouble(),
+        (preview['line_height'] as num? ?? shown.height).toDouble(),
+      );
       _previewLabel =
           '${preview['width']}×${preview['height']} from ${preview['source_width']}×${preview['source_height']}';
     });
@@ -327,12 +610,13 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     setState(() {
-      if (input) {
-        _input = path;
-      } else {
+      if (!input) {
         _output = path;
       }
     });
+    if (input) {
+      await _openFolder(path);
+    }
   }
 
   /// Switch the control socket on or off. While it is on, other programs (the command
@@ -385,6 +669,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _agentControl = false;
+    _focus.dispose();
     _progressTimer?.cancel();
     super.dispose();
   }
@@ -416,7 +701,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _run() async {
     final block = _runBlock();
-    if (block != null || _input == null || _output == null) {
+    if (block != null) {
       return;
     }
     setState(() {
@@ -431,8 +716,8 @@ class _HomePageState extends State<HomePage> {
     );
     final response = await _call({
       'op': 'batch',
-      'input': _input,
-      'output': _output,
+      if (_pickedList) 'files': _folderImages else 'input': _input,
+      'output': ?_output,
       'recursive': _recursive,
       'dry_run': _dryRun,
     });
@@ -467,10 +752,10 @@ class _HomePageState extends State<HomePage> {
     if (_alerts.isNotEmpty) {
       return 'Fix the alerts before running.';
     }
-    if (_input == null) {
+    if (!_pickedList && _input == null) {
       return 'Choose an input folder.';
     }
-    if (_output == null) {
+    if (!_pickedList && _output == null) {
       return 'Choose an output folder.';
     }
     final hasSave = _lines.any(
@@ -496,137 +781,166 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final block = _runBlock();
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('BeDabelizer'),
-        actions: [
-          TextButton(
-            onPressed: _busy ? null : _openImage,
-            child: const Text('Open image'),
+    return Focus(
+      focusNode: _focus,
+      autofocus: true,
+      onKeyEvent: _onKey,
+      // A click anywhere that is not a text field gives the window the arrow keys back.
+      child: Listener(
+        onPointerDown: (_) => _focus.requestFocus(),
+        child: Scaffold(
+          appBar: AppBar(
+            title: const Text('BeDabelizer'),
+            actions: [
+              TextButton(
+                onPressed: _busy ? null : _openImage,
+                child: const Text('Open image'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : _openStack,
+                child: const Text('Open stack'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : _saveStack,
+                child: const Text('Save stack'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : () => _mutate({'op': 'new'}),
+                child: const Text('New'),
+              ),
+              IconButton(
+                tooltip: 'Undo',
+                onPressed: _busy ? null : () => _mutate({'op': 'undo'}),
+                icon: const Icon(Icons.undo),
+              ),
+              IconButton(
+                tooltip: 'Redo',
+                onPressed: _busy ? null : () => _mutate({'op': 'redo'}),
+                icon: const Icon(Icons.redo),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: _busy ? null : _openStack,
-            child: const Text('Open stack'),
-          ),
-          TextButton(
-            onPressed: _busy ? null : _saveStack,
-            child: const Text('Save stack'),
-          ),
-          TextButton(
-            onPressed: _busy ? null : () => _mutate({'op': 'new'}),
-            child: const Text('New'),
-          ),
-          IconButton(
-            tooltip: 'Undo',
-            onPressed: _busy ? null : () => _mutate({'op': 'undo'}),
-            icon: const Icon(Icons.undo),
-          ),
-          IconButton(
-            tooltip: 'Redo',
-            onPressed: _busy ? null : () => _mutate({'op': 'redo'}),
-            icon: const Icon(Icons.redo),
-          ),
-        ],
-      ),
-      body: DropTarget(
-        key: const Key('drop-target'),
-        onDragEntered: (_) => setState(() => _dragging = true),
-        onDragExited: (_) => setState(() => _dragging = false),
-        onDragDone: (details) {
-          setState(() => _dragging = false);
-          unawaited(_handleDrop([for (final file in details.files) file.path]));
-        },
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: Column(
-                children: [
-                  if (_banner != null)
-                    MaterialBanner(
-                      content: Text(_banner!),
-                      actions: [
-                        TextButton(
-                          onPressed: () => setState(() => _banner = null),
-                          child: const Text('Dismiss'),
-                        ),
-                      ],
-                    ),
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final stackWidth =
-                            (constraints.maxWidth * _stackFraction).clamp(
-                              240.0,
-                              constraints.maxWidth - 280,
-                            );
-                        return Row(
-                          children: [
-                            SizedBox(
-                              key: const Key('stack-pane'),
-                              width: stackWidth,
-                              child: _stackPane(),
-                            ),
-                            MouseRegion(
-                              cursor: SystemMouseCursors.resizeColumn,
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onHorizontalDragUpdate: (details) {
-                                  setState(() {
-                                    _stackFraction =
-                                        ((_stackFraction *
-                                                constraints.maxWidth) +
-                                            details.delta.dx) /
-                                        constraints.maxWidth;
-                                    _stackFraction = _stackFraction.clamp(
-                                      0.18,
-                                      0.6,
-                                    );
-                                  });
-                                },
-                                child: const SizedBox(
-                                  width: 8,
-                                  child: VerticalDivider(width: 8),
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              key: const Key('preview-pane'),
-                              child: _previewPane(),
+          body: DropTarget(
+            key: const Key('drop-target'),
+            onDragEntered: (details) => setState(() {
+              _dragging = true;
+              _overInput = _overInputField(details.globalPosition);
+            }),
+            onDragUpdated: (details) {
+              final over = _overInputField(details.globalPosition);
+              if (over != _overInput) {
+                setState(() => _overInput = over);
+              }
+            },
+            onDragExited: (_) => setState(() {
+              _dragging = false;
+              _overInput = false;
+            }),
+            onDragDone: (details) {
+              final onInput = _overInputField(details.globalPosition);
+              setState(() {
+                _dragging = false;
+                _overInput = false;
+              });
+              final paths = [for (final file in details.files) file.path];
+              unawaited(onInput ? _dropOnInput(paths) : _handleDrop(paths));
+            },
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: Column(
+                    children: [
+                      if (_banner != null)
+                        MaterialBanner(
+                          content: Text(_banner!),
+                          actions: [
+                            TextButton(
+                              onPressed: () => setState(() => _banner = null),
+                              child: const Text('Dismiss'),
                             ),
                           ],
-                        );
-                      },
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  _batchBar(block),
-                ],
-              ),
-            ),
-            if (_dragging)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: Container(
-                    key: const Key('drop-overlay'),
-                    margin: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.primary
-                          .withValues(alpha: 0.12),
-                      border: Border.all(
-                        color: Theme.of(context).colorScheme.primary,
-                        width: 2,
+                        ),
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final stackWidth =
+                                (constraints.maxWidth * _stackFraction).clamp(
+                                  240.0,
+                                  constraints.maxWidth - 280,
+                                );
+                            return Row(
+                              children: [
+                                SizedBox(
+                                  key: const Key('stack-pane'),
+                                  width: stackWidth,
+                                  child: _stackPane(),
+                                ),
+                                MouseRegion(
+                                  cursor: SystemMouseCursors.resizeColumn,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onHorizontalDragUpdate: (details) {
+                                      setState(() {
+                                        _stackFraction =
+                                            ((_stackFraction *
+                                                    constraints.maxWidth) +
+                                                details.delta.dx) /
+                                            constraints.maxWidth;
+                                        _stackFraction = _stackFraction.clamp(
+                                          0.18,
+                                          0.6,
+                                        );
+                                      });
+                                    },
+                                    child: const SizedBox(
+                                      width: 8,
+                                      child: VerticalDivider(width: 8),
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  key: const Key('preview-pane'),
+                                  child: _previewPane(),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                       ),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      'Drop an image to see the stack applied to it',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
+                      const Divider(height: 1),
+                      _batchBar(block),
+                    ],
                   ),
                 ),
-              ),
-          ],
+                if (_dragging)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Container(
+                        key: const Key('drop-overlay'),
+                        margin: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.primary
+                              .withValues(alpha: 0.12),
+                          border: Border.all(
+                            color: Theme.of(context).colorScheme.primary,
+                            width: 2,
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          _overInput
+                              ? "Drop to use this file's folder as the input"
+                              : 'Drop an image to see the stack applied to it',
+                          key: const Key('drop-message'),
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -856,16 +1170,422 @@ class _HomePageState extends State<HomePage> {
         .join(', ');
   }
 
+  bool _selectedLineMovesPixels() {
+    final index = _selection;
+    if (index == null || index >= _lines.length) {
+      return false;
+    }
+    return _spec(_lines[index]['fn'] as String? ?? '')?['changes_geometry'] ==
+        true;
+  }
+
+  Widget _previewTitle() {
+    final index = _selection;
+    final before = _previewIsInput && index != null && index < _lines.length
+        ? 'before ${_name(_lines[index]['fn'] as String? ?? '')}'
+        : null;
+    return Text(
+      [?_imageName(), _previewLabel!, ?before].join(' · '),
+      key: const Key('preview-title'),
+    );
+  }
+
   /// The open image's file name, for the title above the preview.
   String? _imageName() {
     final path = _state['image'] as String?;
     if (path == null || path.isEmpty) {
       return null;
     }
-    return path.split(RegExp(r'[\\/]')).last;
+    final name = path.split(RegExp(r'[\\/]')).last;
+    final inFolder = _folderIndex >= 0 && _folderIndex < _folderImages.length;
+    return inFolder
+        ? '$name (${_folderIndex + 1}/${_folderImages.length})'
+        : name;
+  }
+
+  /// Points the selected line works with, as (key, label, point) in that line's pixels. A
+  /// line that moves pixels around shows them only over the picture before it.
+  List<(String, String, Offset)> _selectedPoints() => [
+    for (final shape in _selectedShapes())
+      if (shape.kind == 'point') (shape.key, shape.label, shape.rect.topLeft),
+  ];
+
+  /// Boxes the selected line works with, in that line's pixels.
+  List<_Shape> _selectedBoxes() => [
+    for (final shape in _selectedShapes())
+      if (shape.kind == 'rect') shape,
+  ];
+
+  List<_Shape> _selectedShapes() {
+    final index = _selection;
+    final lineSize = _lineSize;
+    if (index == null || index >= _lines.length || lineSize == null) {
+      return const [];
+    }
+    final line = _lines[index];
+    final spec = _spec(line['fn'] as String? ?? '');
+    if (spec == null || line['enabled'] == false) {
+      return const [];
+    }
+    if (spec['changes_geometry'] == true && !_previewIsInput) {
+      return const [];
+    }
+    final params = line['params'] as Map? ?? const {};
+    final shapes = <_Shape>[];
+    for (final param in _maps(spec['params'])) {
+      final kind = param['kind'];
+      if (kind != 'point' && kind != 'rect') {
+        continue;
+      }
+      final value = params[param['key']] ?? param['default'];
+      final count = kind == 'rect' ? 4 : 2;
+      if (value is! List ||
+          value.length < count ||
+          value.take(count).any((v) => v is! num)) {
+        continue;
+      }
+      final numbers = [
+        for (final v in value.take(count)) (v as num).toDouble(),
+      ];
+      // Pixel settings are in pixels. The others (Crop by percent) are percent of the picture.
+      final percent = param['pixels'] != true;
+      double x(double v) => percent ? v / 100 * lineSize.width : v;
+      double y(double v) => percent ? v / 100 * lineSize.height : v;
+      final rect = kind == 'rect'
+          ? Rect.fromLTWH(
+              x(numbers[0]),
+              y(numbers[1]),
+              x(numbers[2]),
+              y(numbers[3]),
+            )
+          : Rect.fromLTWH(numbers[0], numbers[1], 0, 0);
+      shapes.add(
+        _Shape(
+          key: param['key'] as String,
+          label: param['label'] as String? ?? param['key'] as String,
+          kind: kind as String,
+          percent: percent,
+          rect: rect,
+        ),
+      );
+    }
+    return shapes;
+  }
+
+  /// Where a marker is drawn on screen: the dragged position while it is being dragged,
+  /// else the saved point. Always the centre of a pixel, pinned to the picture's edge.
+  Offset _markerAt(String key, Offset saved, Size line, double toScreen) {
+    final drag = _markerDrag;
+    final point = drag != null && drag.$1 == key ? drag.$2 : saved;
+    return Offset(
+      (point.dx.clamp(0, line.width - 1) + 0.5) * toScreen,
+      (point.dy.clamp(0, line.height - 1) + 0.5) * toScreen,
+    );
+  }
+
+  bool _isOutside(Offset point, Size line) =>
+      point.dx < 0 ||
+      point.dy < 0 ||
+      point.dx >= line.width ||
+      point.dy >= line.height;
+
+  /// Follow the pointer. [global] is the pointer's screen position, which is turned into
+  /// the picture's own pixels, so zooming or panning the preview does not matter.
+  void _dragMarker(String key, Offset global, Size line) {
+    final box = _pictureKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || box.size.width == 0) {
+      return;
+    }
+    final local = box.globalToLocal(global - _markerGrab);
+    final perPixel = box.size.width / line.width;
+    final point = Offset(
+      (local.dx / perPixel).floorToDouble().clamp(0, line.width - 1),
+      (local.dy / perPixel).floorToDouble().clamp(0, line.height - 1),
+    );
+    setState(() => _markerDrag = (key, point));
+  }
+
+  void _grabMarker(
+    String key,
+    Offset saved,
+    Offset global,
+    Size line,
+    double toScreen,
+  ) {
+    final box = _pictureKey.currentContext?.findRenderObject() as RenderBox?;
+    final centre = box?.localToGlobal(_markerAt(key, saved, line, toScreen));
+    setState(() {
+      _markerGrab = centre == null ? Offset.zero : global - centre;
+      _markerDrag = (key, saved);
+    });
+  }
+
+  /// A box's place on screen, relative to the picture: the dragged one while it is held.
+  Rect _boxOnScreen(_Shape box, double toScreen) {
+    final drag = _boxDrag;
+    final rect = drag != null && drag.key == box.key ? drag.current : box.rect;
+    return Rect.fromLTWH(
+      rect.left * toScreen,
+      rect.top * toScreen,
+      rect.width * toScreen,
+      rect.height * toScreen,
+    );
+  }
+
+  Offset? _pictureLocal(Offset global) {
+    final box = _pictureKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) {
+      return null;
+    }
+    return box.globalToLocal(global);
+  }
+
+  void _grabBox(_Shape box, BoxHandle mode, Offset global) {
+    final local = _pictureLocal(global);
+    if (local == null) {
+      return;
+    }
+    setState(() => _boxDrag = _BoxDrag(box, mode, box.rect, local, box.rect));
+  }
+
+  /// Move or resize the held box by how far the pointer has gone, in the picture's pixels.
+  /// The box stays inside the picture and at least one pixel wide.
+  void _dragBox(Offset global, Size line) {
+    final drag = _boxDrag;
+    final local = _pictureLocal(global);
+    final picture =
+        _pictureKey.currentContext?.findRenderObject() as RenderBox?;
+    if (drag == null ||
+        local == null ||
+        picture == null ||
+        picture.size.width == 0) {
+      return;
+    }
+    final perPixel = picture.size.width / line.width;
+    final delta = (local - drag.startLocal) / perPixel;
+    final start = drag.start;
+    var left = start.left,
+        top = start.top,
+        right = start.right,
+        bottom = start.bottom;
+    switch (drag.mode) {
+      case BoxHandle.move:
+        final dx = delta.dx.clamp(-start.left, line.width - start.right);
+        final dy = delta.dy.clamp(-start.top, line.height - start.bottom);
+        left += dx;
+        right += dx;
+        top += dy;
+        bottom += dy;
+      case BoxHandle.topLeft:
+        left = (start.left + delta.dx).clamp(0, right - 1);
+        top = (start.top + delta.dy).clamp(0, bottom - 1);
+      case BoxHandle.topRight:
+        right = (start.right + delta.dx).clamp(left + 1, line.width);
+        top = (start.top + delta.dy).clamp(0, bottom - 1);
+      case BoxHandle.bottomLeft:
+        left = (start.left + delta.dx).clamp(0, right - 1);
+        bottom = (start.bottom + delta.dy).clamp(top + 1, line.height);
+      case BoxHandle.bottomRight:
+        right = (start.right + delta.dx).clamp(left + 1, line.width);
+        bottom = (start.bottom + delta.dy).clamp(top + 1, line.height);
+    }
+    // Whole pixels, like the dialog.
+    final rect = Rect.fromLTRB(
+      left.roundToDouble(),
+      top.roundToDouble(),
+      right.roundToDouble(),
+      bottom.roundToDouble(),
+    );
+    setState(() => _boxDrag = drag.moved(rect));
+  }
+
+  /// Save the box on the line as one undoable edit.
+  Future<void> _dropBox() async {
+    final drag = _boxDrag;
+    final index = _selection;
+    final line = _lineSize;
+    if (drag == null ||
+        index == null ||
+        index >= _lines.length ||
+        line == null) {
+      setState(() => _boxDrag = null);
+      return;
+    }
+    if (drag.current == drag.start) {
+      setState(() => _boxDrag = null);
+      return;
+    }
+    final rect = drag.current;
+    double x(double v) =>
+        drag.shape.percent ? (v / line.width * 1000).round() / 10 : v;
+    double y(double v) =>
+        drag.shape.percent ? (v / line.height * 1000).round() / 10 : v;
+    await _mutate({
+      'op': 'params',
+      'id': _lines[index]['id'],
+      'merge': true,
+      'params': {
+        drag.shape.key: [
+          x(rect.left),
+          y(rect.top),
+          x(rect.width),
+          y(rect.height),
+        ],
+      },
+    });
+    if (mounted) {
+      setState(() => _boxDrag = null);
+    }
+  }
+
+  /// Save the dragged point on the line, which re-renders the preview.
+  Future<void> _dropMarker(String key) async {
+    final drag = _markerDrag;
+    final index = _selection;
+    if (drag == null ||
+        drag.$1 != key ||
+        index == null ||
+        index >= _lines.length) {
+      setState(() => _markerDrag = null);
+      return;
+    }
+    final id = _lines[index]['id'];
+    await _mutate({
+      'op': 'params',
+      'id': id,
+      'merge': true,
+      'params': {
+        key: [drag.$2.dx, drag.$2.dy],
+      },
+    });
+    if (mounted) {
+      setState(() => _markerDrag = null);
+    }
+  }
+
+  /// The preview picture, with a marker on each point the selected line uses.
+  Widget _previewWithMarkers() {
+    final shown = _previewSize;
+    final line = _lineSize;
+    final points = _selectedPoints();
+    final boxes = _selectedBoxes();
+    if (shown == null ||
+        line == null ||
+        shown.isEmpty ||
+        line.isEmpty ||
+        (points.isEmpty && boxes.isEmpty)) {
+      return Center(child: Image.memory(_preview!, gaplessPlayback: true));
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // A marker near the edge hangs over it. The space around the picture is part of
+        // this widget so a marker there can still be grabbed.
+        const margin = 48.0;
+        // The picture is drawn at its own size, or smaller to fit, as before.
+        final fit = [
+          1.0,
+          (constraints.maxWidth - 2 * margin) / shown.width,
+          (constraints.maxHeight - 2 * margin) / shown.height,
+        ].reduce((a, b) => a < b ? a : b).clamp(0.01, 1.0);
+        final size = Size(shown.width * fit, shown.height * fit);
+        final toScreen = size.width / line.width;
+        return Center(
+          child: SizedBox(
+            width: size.width + 2 * margin,
+            height: size.height + 2 * margin,
+            child: Stack(
+              children: [
+                Positioned(
+                  left: margin,
+                  top: margin,
+                  width: size.width,
+                  height: size.height,
+                  child: SizedBox(
+                    key: _pictureKey,
+                    child: Image.memory(
+                      _preview!,
+                      fit: BoxFit.fill,
+                      gaplessPlayback: true,
+                    ),
+                  ),
+                ),
+                for (final box in boxes)
+                  BoxOutline(
+                    label: box.label,
+                    rect: _boxOnScreen(
+                      box,
+                      toScreen,
+                    ).shift(const Offset(margin, margin)),
+                    dragging: _boxDrag?.key == box.key,
+                    onStart: (mode, global) => _grabBox(box, mode, global),
+                    onMove: (global) => _dragBox(global, line),
+                    onDone: _dropBox,
+                  ),
+                for (final (key, label, saved) in points)
+                  PointMarker(
+                    label: label,
+                    dragging: _markerDrag?.$1 == key,
+                    onStart: (global) =>
+                        _grabMarker(key, saved, global, line, toScreen),
+                    onMove: (global) => _dragMarker(key, global, line),
+                    onDone: () => _dropMarker(key),
+                    // The centre of the pixel the point names.
+                    at:
+                        _markerAt(key, saved, line, toScreen) +
+                        const Offset(margin, margin),
+                    outside: _isOutside(
+                      _markerDrag?.$1 == key ? _markerDrag!.$2 : saved,
+                      line,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Widget _previewPane() {
+    final picking = _picking;
+    if (picking != null) {
+      return ColoredBox(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+              child: Row(
+                children: [
+                  const Icon(Icons.colorize, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Click ${picking.label} to pick a color. Esc cancels.',
+                      key: const Key('picking-hint'),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => _finishPicking(null),
+                    child: const Text('Cancel'),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: EyedropperView(
+                  png: picking.png,
+                  image: picking.image,
+                  onPicked: _finishPicking,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: Column(
@@ -885,16 +1605,31 @@ class _HomePageState extends State<HomePage> {
             if (_previewLabel != null)
               Padding(
                 padding: const EdgeInsets.all(8),
-                child: Text(
-                  [?_imageName(), _previewLabel!].join(' · '),
-                  key: const Key('preview-title'),
+                child: Row(
+                  children: [
+                    Expanded(child: _previewTitle()),
+                    if (_wantsInputView() ||
+                        _showResult && _selectedLineMovesPixels())
+                      FilterChip(
+                        key: const Key('show-result'),
+                        label: const Text('Show result'),
+                        tooltip: 'Show what the selected line makes, instead of its box over the picture it works on',
+                        selected: _showResult,
+                        onSelected: (on) {
+                          setState(() => _showResult = on);
+                          unawaited(_loadPreview());
+                        },
+                      ),
+                  ],
                 ),
               ),
             Expanded(
               child: InteractiveViewer(
                 minScale: 0.2,
                 maxScale: 16,
-                child: Center(child: Image.memory(_preview!)),
+                // Dragging a marker or a box moves it, not the view.
+                panEnabled: _markerDrag == null && _boxDrag == null,
+                child: _previewWithMarkers(),
               ),
             ),
           ],
@@ -917,11 +1652,27 @@ class _HomePageState extends State<HomePage> {
             child: const Text('Input folder'),
           ),
           _PathField(
+            key: _inputFieldKey,
+            highlight: _overInput,
             label: 'Input path',
             value: _input,
-            onChanged: (value) =>
-                setState(() => _input = value.isEmpty ? null : value),
+            onChanged: (value) => setState(() {
+              _input = value.isEmpty ? null : value;
+              // Typing a folder by hand means running that folder, not the dropped images.
+              _pickedList = false;
+            }),
           ),
+          if (_pickedList)
+            InputChip(
+              key: const Key('picked-images'),
+              avatar: const Icon(Icons.photo_library_outlined, size: 16),
+              label: Text('${_folderImages.length} dropped images'),
+              tooltip: _output == null
+                  ? 'Run uses only these images and saves each result beside its original'
+                  : 'Run uses only these images',
+              onDeleted: _clearPickedList,
+              deleteButtonTooltipMessage: 'Run the input folder instead',
+            ),
           OutlinedButton(
             onPressed: () => _pickFolder(false),
             child: const Text('Output folder'),
@@ -935,7 +1686,13 @@ class _HomePageState extends State<HomePage> {
           FilterChip(
             label: const Text('Subfolders'),
             selected: _recursive,
-            onSelected: (value) => setState(() => _recursive = value),
+            onSelected: (value) {
+              setState(() => _recursive = value);
+              final folder = _input;
+              if (_folderImages.isNotEmpty && folder != null) {
+                unawaited(_openFolder(folder));
+              }
+            },
           ),
           FilterChip(
             label: const Text('Dry run'),
@@ -955,6 +1712,11 @@ class _HomePageState extends State<HomePage> {
             ),
           if (_batchRunning && _batchProgress != null) Text(_batchProgress!),
           if (block != null && !_batchRunning) Text(block),
+          if (block == null && !_batchRunning && _pickedList && _output == null)
+            const Text(
+              'Results are saved beside the originals.',
+              key: Key('beside-hint'),
+            ),
         ],
       ),
     );
@@ -962,9 +1724,18 @@ class _HomePageState extends State<HomePage> {
 }
 
 class _PathField extends StatefulWidget {
-  const _PathField({required this.label, this.value, this.onChanged});
+  const _PathField({
+    required this.label,
+    this.value,
+    this.onChanged,
+    this.highlight = false,
+    super.key,
+  });
 
   final String label;
+
+  /// Draw the field as a drop target, while a drag hovers over it.
+  final bool highlight;
   final String? value;
   final ValueChanged<String>? onChanged;
 
@@ -1003,7 +1774,22 @@ class _PathFieldState extends State<_PathField> {
         // Only what the user types is reported. A path filled in by a drop is not, so setting
         // the text during a rebuild cannot trigger another update.
         onChanged: (text) => widget.onChanged?.call(text.trim()),
-        decoration: InputDecoration(labelText: widget.label, isDense: true),
+        decoration: InputDecoration(
+          labelText: widget.label,
+          isDense: true,
+          filled: widget.highlight,
+          fillColor: widget.highlight
+              ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.12)
+              : null,
+          enabledBorder: widget.highlight
+              ? OutlineInputBorder(
+                  borderSide: BorderSide(
+                    color: Theme.of(context).colorScheme.primary,
+                    width: 2,
+                  ),
+                )
+              : null,
+        ),
       ),
     );
   }
@@ -1129,10 +1915,17 @@ class _CatalogDialogState extends State<_CatalogDialog> {
 }
 
 class _OptionsDialog extends StatefulWidget {
-  const _OptionsDialog({required this.spec, required this.params});
+  const _OptionsDialog({
+    required this.spec,
+    required this.params,
+    this.canPick = false,
+  });
 
   final Map<String, dynamic> spec;
   final Map<String, dynamic> params;
+
+  /// An image is open, so color fields offer the eyedropper.
+  final bool canPick;
 
   @override
   State<_OptionsDialog> createState() => _OptionsDialogState();
@@ -1227,6 +2020,53 @@ class _OptionsDialogState extends State<_OptionsDialog> {
     final label = param['label'] as String? ?? key;
     final kind = param['kind'] as String? ?? 'string';
     final value = _values[key];
+    if (isColorParam(widget.spec['id'] as String? ?? '', param)) {
+      final shown = colorFromHex('$value');
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Container(
+              key: Key('swatch-$key'),
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: shown ?? Colors.transparent,
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.outline,
+                ),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: shown == null
+                  ? const Icon(Icons.question_mark, size: 14)
+                  : null,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextFormField(
+                key: Key('color-$key'),
+                initialValue: '$value',
+                decoration: InputDecoration(labelText: label),
+                onChanged: (text) => setState(() => _values[key] = text),
+              ),
+            ),
+            IconButton(
+              key: Key('pick-$key'),
+              tooltip: widget.canPick
+                  ? 'Pick a color from the image'
+                  : 'Open an image to pick a color from it',
+              icon: const Icon(Icons.colorize),
+              onPressed: widget.canPick
+                  ? () => Navigator.pop(
+                      context,
+                      _PickColor(key, Map<String, dynamic>.from(_values)),
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      );
+    }
     if (kind == 'bool') {
       return SwitchListTile(
         contentPadding: EdgeInsets.zero,
@@ -1274,7 +2114,12 @@ class _OptionsDialogState extends State<_OptionsDialog> {
                           labelText: ['x', 'y', 'w', 'h'][i],
                         ),
                         onChanged: (text) {
-                          final next = List<Object?>.from(numbers);
+                          // Start from what the other fields hold now, not what they held
+                          // when the dialog opened, or editing x then y would undo x.
+                          final current = _values[key];
+                          final next = List<Object?>.from(
+                            current is List ? current : numbers,
+                          );
                           while (next.length < count) {
                             next.add(0);
                           }
@@ -1296,4 +2141,100 @@ class _OptionsDialogState extends State<_OptionsDialog> {
       onChanged: (text) => _values[key] = text,
     );
   }
+}
+
+/// The deepest folder that holds every path in [paths]. One path gives its own folder.
+@visibleForTesting
+String commonFolder(List<String> paths) {
+  final separator = paths.first.contains(r'\') && !paths.first.contains('/')
+      ? r'\'
+      : '/';
+  List<String> folderOf(String path) {
+    final parts = path.split(separator);
+    return parts.sublist(0, parts.length - 1);
+  }
+
+  var common = folderOf(paths.first);
+  for (final path in paths.skip(1)) {
+    final parts = folderOf(path);
+    var same = 0;
+    while (same < common.length &&
+        same < parts.length &&
+        common[same] == parts[same]) {
+      same++;
+    }
+    common = common.sublist(0, same);
+  }
+  final joined = common.join(separator);
+  return joined.isEmpty ? separator : joined;
+}
+
+/// The options dialog asks to pick a color for [key]. [values] are the dialog's current,
+/// not yet applied, values, so nothing typed is lost when the dialog opens again.
+class _PickColor {
+  const _PickColor(this.key, this.values);
+
+  final String key;
+  final Map<String, dynamic> values;
+}
+
+/// A color pick in progress.
+class _Picking {
+  const _Picking({
+    required this.line,
+    required this.key,
+    required this.values,
+    required this.png,
+    required this.image,
+    required this.label,
+  });
+
+  final Map<String, dynamic> line;
+  final String key;
+  final Map<String, dynamic> values;
+  final Uint8List png;
+  final SampledImage image;
+  final String label;
+}
+
+/// A point or box setting of the selected line, in that line's pixels.
+class _Shape {
+  const _Shape({
+    required this.key,
+    required this.label,
+    required this.kind,
+    required this.percent,
+    required this.rect,
+  });
+
+  final String key;
+  final String label;
+
+  /// `point` or `rect`. A point is a zero-size rect at its position.
+  final String kind;
+
+  /// The setting is stored as percent of the picture, not pixels.
+  final bool percent;
+  final Rect rect;
+}
+
+/// A box outline held by the pointer.
+class _BoxDrag {
+  const _BoxDrag(
+    this.shape,
+    this.mode,
+    this.start,
+    this.startLocal,
+    this.current,
+  );
+
+  final _Shape shape;
+  final BoxHandle mode;
+  final Rect start;
+  final Offset startLocal;
+  final Rect current;
+
+  String get key => shape.key;
+
+  _BoxDrag moved(Rect next) => _BoxDrag(shape, mode, start, startLocal, next);
 }

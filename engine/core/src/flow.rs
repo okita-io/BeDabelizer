@@ -361,6 +361,8 @@ mod tests {
             recursive: false,
             dry_run: false,
             allow_no_save: false,
+            files: Vec::new(),
+            beside_sources: false,
         })
         .unwrap();
         let narrow = report

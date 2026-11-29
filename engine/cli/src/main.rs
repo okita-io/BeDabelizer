@@ -185,6 +185,8 @@ fn execute() -> bedabelizer_core::Result<ExitCode> {
                 recursive,
                 dry_run,
                 allow_no_save,
+                files: Vec::new(),
+                beside_sources: false,
             })?;
             let body = match format_report {
                 ReportFormat::Text => result.to_text(),

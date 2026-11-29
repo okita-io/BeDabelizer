@@ -27,6 +27,11 @@ pub struct BatchRequest {
     pub recursive: bool,
     pub dry_run: bool,
     pub allow_no_save: bool,
+    /// Run on exactly these images, in this order, instead of the images in `input`.
+    pub files: Vec<PathBuf>,
+    /// Write each result into its source image's own folder. `output` is then ignored.
+    /// A result that would replace its own source is still refused.
+    pub beside_sources: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -192,6 +197,29 @@ struct Candidate {
     index: usize,
 }
 
+/// Every readable image in `root` in the order a batch would process them: natural order of
+/// the path inside the folder, so `img2` comes before `img10`. With `recursive` it includes
+/// subfolders. The window uses this to step through a folder.
+pub fn list_images(root: &Path, recursive: bool) -> Result<Vec<PathBuf>> {
+    if !root.is_dir() {
+        return Err(EngineError::new(
+            ErrorCode::Setup,
+            format!("{} is not a folder", root.display()),
+        ));
+    }
+    let root = root
+        .canonicalize()
+        .map_err(|err| EngineError::new(ErrorCode::Io, format!("{}: {err}", root.display())))?;
+    let (mut candidates, _unreadable) = discover(&root, recursive)?;
+    candidates.sort_by(|left, right| {
+        natural_cmp(&sort_key(&root, &left.path), &sort_key(&root, &right.path))
+    });
+    Ok(candidates
+        .into_iter()
+        .map(|candidate| candidate.path)
+        .collect())
+}
+
 /// Run `stack` on every readable image in `input`, writing into `output`.
 pub fn run_batch(request: &BatchRequest) -> Result<Report> {
     run_batch_with(request, &BatchControl::new())
@@ -216,30 +244,54 @@ pub fn run_batch_with(request: &BatchRequest, control: &BatchControl) -> Result<
             "the stack has no Save line; pass --allow-no-save to run it anyway",
         ));
     }
-    // `input` may be one image file instead of a folder. The run is then a batch of one.
-    let single = request.input.is_file();
-    let (input, output) = if single {
-        check_single_file(&request.input, &request.output, !request.dry_run)?
+    // The images come from an explicit list, from one image file (a batch of one), or from
+    // the images in a folder.
+    let listed: Vec<PathBuf> = if !request.files.is_empty() {
+        request.files.clone()
+    } else if request.input.is_file() {
+        vec![request.input.clone()]
     } else {
-        check_directories(&request.input, &request.output, !request.dry_run)?
+        Vec::new()
     };
-    let (mut candidates, mut unreadable) = if single {
-        discover_file(&request.input)?
+    let (mut candidates, mut unreadable, output) = if listed.is_empty() {
+        if request.beside_sources {
+            return Err(EngineError::new(
+                ErrorCode::Setup,
+                "saving beside the originals needs a list of images; a folder run needs an output folder",
+            ));
+        }
+        let (input, output) = check_directories(&request.input, &request.output, !request.dry_run)?;
+        let (mut candidates, unreadable) = discover(&input, request.recursive)?;
+        candidates.sort_by(|left, right| {
+            natural_cmp(
+                &sort_key(&input, &left.path),
+                &sort_key(&input, &right.path),
+            )
+        });
+        (candidates, unreadable, Some(output))
     } else {
-        discover(&input, request.recursive)?
+        let output = if request.beside_sources {
+            None
+        } else {
+            Some(prepare_output(&request.output, !request.dry_run)?)
+        };
+        let (candidates, unreadable) = discover_files(&listed)?;
+        (candidates, unreadable, output)
     };
-    candidates.sort_by(|left, right| {
-        natural_cmp(
-            &sort_key(&input, &left.path),
-            &sort_key(&input, &right.path),
-        )
-    });
     for (index, candidate) in candidates.iter_mut().enumerate() {
         candidate.index = index;
     }
     let mut planned = Vec::with_capacity(candidates.len());
     for candidate in &candidates {
-        let saves = plan_saves(&request.stack, &registry, candidate, &output, &planned)?;
+        let folder = match &output {
+            Some(output) => output.clone(),
+            None => candidate
+                .path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+        };
+        let saves = plan_saves(&request.stack, &registry, candidate, &folder, &planned)?;
         // Never write over the image being read.
         if let Some(clash) = saves.iter().find(|save| save.path == candidate.path) {
             return Err(EngineError::new(
@@ -671,20 +723,6 @@ fn check_directories(
     Ok((input, output))
 }
 
-/// For a single input file the output folder may sit beside it. The run still refuses
-/// to write over the source (see `run_batch_with`).
-fn check_single_file(
-    input: &Path,
-    output: &Path,
-    create_output: bool,
-) -> Result<(PathBuf, PathBuf)> {
-    let file = input
-        .canonicalize()
-        .map_err(|err| EngineError::new(ErrorCode::Setup, err.to_string()))?;
-    let output = prepare_output(output, create_output)?;
-    Ok((file, output))
-}
-
 fn prepare_output(output: &Path, create_output: bool) -> Result<PathBuf> {
     if create_output {
         std::fs::create_dir_all(output)
@@ -707,44 +745,49 @@ fn prepare_output(output: &Path, create_output: bool) -> Result<PathBuf> {
     }
 }
 
-/// One input file as a batch of one.
-fn discover_file(file: &Path) -> Result<(Vec<Candidate>, Vec<FileReport>)> {
-    let path = file
-        .canonicalize()
-        .map_err(|err| EngineError::new(ErrorCode::Setup, err.to_string()))?;
-    let Some(format_name) = io::sniff_format(&path) else {
-        return Ok((
-            Vec::new(),
-            vec![FileReport {
+/// The given image files as a batch, in the order given. A file listed twice runs once.
+/// A file that is not a readable image is reported, not fatal.
+fn discover_files(files: &[PathBuf]) -> Result<(Vec<Candidate>, Vec<FileReport>)> {
+    let mut seen = HashSet::new();
+    let mut candidates = Vec::new();
+    let mut unreadable = Vec::new();
+    for file in files {
+        let path = file.canonicalize().map_err(|err| {
+            EngineError::new(ErrorCode::Setup, format!("{}: {err}", file.display()))
+        })?;
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let Some(format_name) = io::sniff_format(&path) else {
+            unreadable.push(FileReport {
                 source: path,
                 status: FileStatus::SkippedUnreadable,
                 outputs: Vec::new(),
                 message: Some("the file is not a readable image".to_owned()),
                 code: Some(ErrorCode::Decode.as_str().to_owned()),
-            }],
-        ));
-    };
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("image")
-        .to_owned();
-    let stem = Path::new(&file_name)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("image")
-        .to_owned();
-    Ok((
-        vec![Candidate {
+            });
+            continue;
+        };
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("image")
+            .to_owned();
+        let stem = Path::new(&file_name)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("image")
+            .to_owned();
+        candidates.push(Candidate {
             path,
             relative_dir: PathBuf::new(),
             file_name,
             stem,
             format_name,
             index: 0,
-        }],
-        Vec::new(),
-    ))
+        });
+    }
+    Ok((candidates, unreadable))
 }
 
 fn discover(root: &Path, recursive: bool) -> Result<(Vec<Candidate>, Vec<FileReport>)> {
@@ -973,6 +1016,8 @@ mod tests {
             recursive: false,
             dry_run: false,
             allow_no_save: false,
+            files: Vec::new(),
+            beside_sources: false,
         })
         .unwrap();
         assert_eq!(report.written(), 2);
@@ -1034,6 +1079,8 @@ mod tests {
             recursive: false,
             dry_run: false,
             allow_no_save: false,
+            files: Vec::new(),
+            beside_sources: false,
         })
         .unwrap();
         assert_eq!(report.failed(), 0, "{report:?}");
@@ -1092,6 +1139,8 @@ mod tests {
             recursive: false,
             dry_run: false,
             allow_no_save: false,
+            files: Vec::new(),
+            beside_sources: false,
         }
     }
 
@@ -1401,6 +1450,113 @@ mod tests {
             "{:?}",
             report.files[0].message
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn listing_a_folder_gives_images_in_batch_order() {
+        let root = scratch("list");
+        for name in ["img10.png", "img2.png", "img1.png"] {
+            write_image(&root.join("in").join(name), [1, 2, 3], OutputFormat::Png);
+        }
+        std::fs::write(root.join("in/notes.txt"), b"not an image").unwrap();
+        std::fs::create_dir_all(root.join("in/sub")).unwrap();
+        write_image(&root.join("in/sub/deep.png"), [1, 2, 3], OutputFormat::Png);
+        let names = |list: Vec<PathBuf>| -> Vec<String> {
+            list.iter()
+                .map(|path| {
+                    path.strip_prefix(root.join("in").canonicalize().unwrap())
+                        .unwrap()
+                        .display()
+                        .to_string()
+                })
+                .collect()
+        };
+        assert_eq!(
+            names(list_images(&root.join("in"), false).unwrap()),
+            ["img1.png", "img2.png", "img10.png"]
+        );
+        assert_eq!(
+            names(list_images(&root.join("in"), true).unwrap()),
+            ["img1.png", "img2.png", "img10.png", "sub/deep.png"]
+        );
+        assert!(
+            list_images(&root.join("in/img1.png"), false).is_err(),
+            "a file is not a folder"
+        );
+        assert!(list_images(&root.join("empty"), false).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_list_of_images_runs_in_order_and_can_save_beside_each_original() {
+        let root = scratch("list-run");
+        std::fs::create_dir_all(root.join("in/a")).unwrap();
+        std::fs::create_dir_all(root.join("in/b")).unwrap();
+        write_image(&root.join("in/a/z.png"), [1, 2, 3], OutputFormat::Png);
+        write_image(
+            &root.join("in/a/left-out.png"),
+            [1, 2, 3],
+            OutputFormat::Png,
+        );
+        write_image(&root.join("in/b/y.png"), [1, 2, 3], OutputFormat::Png);
+        std::fs::write(root.join("in/b/notes.txt"), b"text").unwrap();
+        let stack = Stack::from_json(
+            r#"{"version":1,"lines":[
+              {"id":"n","fn":"set_name","params":{"suffix":"-web","number":true}},
+              {"id":"m","fn":"set_format","params":{"format":"png"}},
+              {"id":"s","fn":"save","params":{"if_exists":"overwrite"}}]}"#,
+        )
+        .unwrap();
+        let mut req = request(&root, stack.clone(), 2);
+        req.files = vec![
+            root.join("in/b/y.png"),
+            root.join("in/a/z.png"),
+            root.join("in/b/y.png"),
+            root.join("in/b/notes.txt"),
+        ];
+        req.beside_sources = true;
+        let report = run_batch(&req).unwrap();
+        assert_eq!(report.written(), 2, "{}", report.to_text());
+        assert_eq!(report.skipped(), 1, "the text file is reported, not fatal");
+        // The listed order sets the numbers, and each result lands next to its original.
+        assert!(
+            root.join("in/b/y-web-1.png").is_file(),
+            "{}",
+            report.to_text()
+        );
+        assert!(
+            root.join("in/a/z-web-2.png").is_file(),
+            "{}",
+            report.to_text()
+        );
+        assert!(
+            !root.join("in/a/left-out-web-1.png").exists(),
+            "unlisted images are left alone"
+        );
+        assert!(!root.join("out").exists(), "the output folder is not used");
+
+        // With an output folder the same list lands there.
+        req.beside_sources = false;
+        let report = run_batch(&req).unwrap();
+        assert_eq!(report.written(), 2);
+        assert!(root.join("out/y-web-1.png").is_file());
+
+        // A result that would replace its original is refused before anything is written.
+        let plain = Stack::from_json(
+            r#"{"version":1,"lines":[{"id":"s","fn":"save","params":{"if_exists":"overwrite"}}]}"#,
+        )
+        .unwrap();
+        let mut req = request(&root, plain, 1);
+        req.files = vec![root.join("in/a/left-out.png")];
+        req.beside_sources = true;
+        let err = run_batch(&req).unwrap_err();
+        assert!(err.message.contains("own source"), "{}", err.message);
+
+        // Beside-sources without a list is refused: a folder run needs an output folder.
+        let mut req = request(&root, stack, 1);
+        req.beside_sources = true;
+        assert_eq!(run_batch(&req).unwrap_err().code, ErrorCode::Setup);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

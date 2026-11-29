@@ -36,7 +36,7 @@ mod values;
 mod verify;
 mod warp;
 
-pub use batch::{BatchControl, BatchRequest, Report, run_batch, run_batch_with};
+pub use batch::{BatchControl, BatchRequest, Report, list_images, run_batch, run_batch_with};
 pub use cancel::CancelToken;
 pub use error::{EngineError, ErrorCode, Result};
 pub use image::Image;

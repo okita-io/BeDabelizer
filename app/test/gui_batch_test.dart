@@ -194,8 +194,7 @@ void main() {
 
     // A folder becomes the batch input.
     await dragFiles(tester, [root.path]);
-    await tester.pump();
-    expect(find.widgetWithText(TextField, root.path), findsOneWidget);
+    await _until(tester, find.widgetWithText(TextField, root.path));
 
     root.deleteSync(recursive: true);
   });
@@ -259,6 +258,321 @@ void main() {
       root.deleteSync(recursive: true);
     },
   );
+
+  testWidgets(
+    'opening a folder shows its first image and the arrow keys step through it in a ring',
+    (tester) async {
+      final engine = FfiEngine(background: false);
+      await engine.call({'op': 'new'});
+      await engine.call({'op': 'close_image'});
+      final root = Directory.systemTemp.createTempSync('bedabelizer-folder-');
+      final folder = Directory('${root.path}/shots')..createSync();
+      // Natural order is a1, a2, a10. The widths tell the images apart on screen.
+      File('${folder.path}/a10.png')
+          .writeAsBytesSync(_png(4, 2, [10, 10, 200]));
+      File('${folder.path}/a1.png').writeAsBytesSync(_png(2, 2, [200, 10, 10]));
+      File('${folder.path}/a2.png').writeAsBytesSync(_png(3, 2, [10, 200, 10]));
+      File('${folder.path}/notes.txt').writeAsStringSync('not an image');
+      final empty = Directory('${root.path}/empty')..createSync();
+
+      tester.view.physicalSize = const Size(1100, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        BeDabelizerApp(engine: FfiEngine(background: false)),
+      );
+      await _until(tester, find.text('Add an operation to start.'));
+
+      // Arrow keys do nothing before a folder is open.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(find.byKey(const Key('preview-title')), findsNothing);
+
+      await dragFiles(tester, [folder.path]);
+      await _until(tester, find.textContaining('2×2 from 2×2'));
+      expect(
+        _title(tester),
+        contains('a1.png (1/3)'),
+        reason: 'the first image of the folder is shown',
+      );
+
+      Future<void> press(LogicalKeyboardKey key, String expected) async {
+        await tester.sendKeyEvent(key);
+        await _until(
+          tester,
+          find.byWidgetPredicate(
+            (w) => w is Text && (w.data ?? '').contains(expected),
+          ),
+        );
+        expect(_title(tester), contains(expected));
+      }
+
+      await press(LogicalKeyboardKey.arrowRight, 'a2.png (2/3)');
+      await press(LogicalKeyboardKey.arrowRight, 'a10.png (3/3)');
+      await press(
+        LogicalKeyboardKey.arrowRight,
+        'a1.png (1/3)',
+      ); // after the last comes the first
+      await press(
+        LogicalKeyboardKey.arrowLeft,
+        'a10.png (3/3)',
+      ); // before the first comes the last
+      await press(LogicalKeyboardKey.arrowLeft, 'a2.png (2/3)');
+      expect(
+        find.textContaining('3×2 from 3×2'),
+        findsOneWidget,
+        reason: 'the picture changed too',
+      );
+
+      // A text field that has the cursor keeps its arrow keys.
+      await tester.tap(find.widgetWithText(TextField, 'Output path'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_title(tester), contains('a2.png (2/3)'));
+
+      // Clicking the picture gives the keys back to the window.
+      await tester.tap(find.byKey(const Key('preview-pane')));
+      await tester.pump();
+      await press(LogicalKeyboardKey.arrowRight, 'a10.png (3/3)');
+
+      // Opening an image by hand outside the folder ends the browsing.
+      final stray = File('${root.path}/stray.png')
+        ..writeAsBytesSync(_png(5, 2, [90, 90, 90]));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Image path'),
+        stray.path,
+      );
+      await _until(tester, find.textContaining('5×2 from 5×2'));
+      expect(_title(tester), isNot(contains('/3')));
+      await tester.tap(find.byKey(const Key('preview-pane')));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        find.textContaining('5×2 from 5×2'),
+        findsOneWidget,
+        reason: 'no folder, so arrows do nothing',
+      );
+
+      // The Input folder button opens a folder the same way.
+      FileSelectorPlatform.instance = _Files(folder.path);
+      await tester.tap(find.text('Input folder'));
+      await _until(
+        tester,
+        find.byWidgetPredicate(
+          (w) => w is Text && (w.data ?? '').contains('a1.png (1/3)'),
+        ),
+      );
+
+      // A folder with no images says so and keeps the current picture.
+      await dragFiles(tester, [empty.path]);
+      await _until(tester, find.textContaining('There are no images in'));
+
+      root.deleteSync(recursive: true);
+    },
+  );
+
+  testWidgets(
+    'dropping several images browses them, and Run processes only those beside their originals',
+    (tester) async {
+      final engine = FfiEngine(background: false);
+      await engine.call({'op': 'new'});
+      await engine.call({'op': 'close_image'});
+      final root = Directory.systemTemp.createTempSync('bedabelizer-many-');
+      final shots = Directory('${root.path}/shots')..createSync();
+      final first = File('${shots.path}/b.png')
+        ..writeAsBytesSync(_png(2, 2, [200, 10, 10]));
+      final second = File('${shots.path}/a.png')
+        ..writeAsBytesSync(_png(3, 2, [10, 200, 10]));
+      final untouched = File('${shots.path}/c.png')
+        ..writeAsBytesSync(_png(4, 2, [10, 10, 200]));
+
+      tester.view.physicalSize = const Size(1100, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        BeDabelizerApp(engine: FfiEngine(background: false)),
+      );
+      await _until(tester, find.text('Add an operation to start.'));
+
+      // A stack whose results get their own names, so they can sit beside the originals.
+      await _add(tester, 'name');
+      await tester.tap(find.text('Set name').last);
+      await _until(tester, find.byTooltip('Options'));
+      await tester.tap(find.byTooltip('Options'));
+      await _until(tester, find.text('Apply'));
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Suffix'),
+        '-done',
+      );
+      await tester.tap(find.text('Apply'));
+      await _until(tester, find.textContaining('-done'));
+      await _add(tester, 'save');
+      await tester.tap(find.text('Save').last);
+      await _until(tester, find.text('Save'));
+
+      // Drop two of the three. They are browsed in the order dropped.
+      await dragFiles(tester, [first.path, second.path]);
+      await _until(
+        tester,
+        find.byWidgetPredicate(
+          (w) => w is Text && (w.data ?? '').contains('b.png (1/2)'),
+        ),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await _until(
+        tester,
+        find.byWidgetPredicate(
+          (w) => w is Text && (w.data ?? '').contains('a.png (2/2)'),
+        ),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await _until(
+        tester,
+        find.byWidgetPredicate(
+          (w) => w is Text && (w.data ?? '').contains('b.png (1/2)'),
+        ),
+      );
+
+      // The input path shows where they came from, and the window says where results go.
+      expect(find.widgetWithText(TextField, shots.path), findsOneWidget);
+      expect(find.byKey(const Key('picked-images')), findsOneWidget);
+      expect(find.textContaining('2 dropped images'), findsOneWidget);
+      expect(find.byKey(const Key('beside-hint')), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('run-batch')))
+            .onPressed,
+        isNotNull,
+        reason: 'no output folder is needed for dropped images',
+      );
+
+      await tester.tap(find.byKey(const Key('run-batch')));
+      await _until(tester, find.text('Batch report'));
+      expect(File('${shots.path}/b-done.png').existsSync(), isTrue);
+      expect(File('${shots.path}/a-done.png').existsSync(), isTrue);
+      expect(
+        File('${shots.path}/c-done.png').existsSync(),
+        isFalse,
+        reason: 'the image that was not dropped is left alone',
+      );
+      expect(
+        untouched.existsSync() && first.existsSync() && second.existsSync(),
+        isTrue,
+        reason: 'originals stay',
+      );
+      await tester.tap(find.text('Close'));
+      await tester.pump();
+
+      // With an output folder set, the same images go there instead.
+      final out = Directory('${root.path}/out');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Output path'),
+        out.path,
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('beside-hint')), findsNothing);
+      await tester.tap(find.byKey(const Key('run-batch')));
+      await _until(tester, find.text('Batch report'));
+      expect(File('${out.path}/b-done.png').existsSync(), isTrue);
+      expect(File('${out.path}/c-done.png').existsSync(), isFalse);
+      await tester.tap(find.text('Close'));
+      await tester.pump();
+
+      // Clearing the dropped set goes back to running the input folder, which needs an output.
+      await tester.tap(find.byTooltip('Run the input folder instead'));
+      await tester.pump();
+      expect(find.byKey(const Key('picked-images')), findsNothing);
+      await tester.enterText(find.widgetWithText(TextField, 'Output path'), '');
+      await tester.pump();
+      expect(find.text('Choose an output folder.'), findsOneWidget);
+
+      root.deleteSync(recursive: true);
+    },
+  );
+
+  testWidgets(
+    'a file dropped on the Input path field makes its folder the input',
+    (tester) async {
+      final engine = FfiEngine(background: false);
+      await engine.call({'op': 'new'});
+      await engine.call({'op': 'close_image'});
+      final root = Directory.systemTemp.createTempSync(
+        'bedabelizer-input-drop-',
+      );
+      final shots = Directory('${root.path}/shots')..createSync();
+      File('${shots.path}/a1.png').writeAsBytesSync(_png(2, 2, [200, 10, 10]));
+      final picked = File('${shots.path}/a2.png')
+        ..writeAsBytesSync(_png(3, 2, [10, 200, 10]));
+      File('${shots.path}/a3.png').writeAsBytesSync(_png(4, 2, [10, 10, 200]));
+      final other = Directory('${root.path}/other')..createSync();
+      File('${other.path}/z.png').writeAsBytesSync(_png(5, 2, [90, 90, 90]));
+
+      tester.view.physicalSize = const Size(1100, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        BeDabelizerApp(engine: FfiEngine(background: false)),
+      );
+      await _until(tester, find.text('Add an operation to start.'));
+      final field = tester.getCenter(
+        find.widgetWithText(TextField, 'Input path'),
+      );
+
+      // Hovering over the field says what a drop there will do.
+      await dragFiles(tester, [picked.path], at: field, release: false);
+      expect(
+        find.text("Drop to use this file's folder as the input"),
+        findsOneWidget,
+      );
+      await dragFiles(tester, [picked.path], enter: false);
+
+      // The file's folder is now the input, and that file is the one on show.
+      await _until(tester, find.widgetWithText(TextField, shots.path));
+      await _until(
+        tester,
+        find.byWidgetPredicate(
+          (w) => w is Text && (w.data ?? '').contains('a2.png (2/3)'),
+        ),
+      );
+      expect(
+        find.byKey(const Key('picked-images')),
+        findsNothing,
+        reason: 'the whole folder, not a dropped set',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await _until(
+        tester,
+        find.byWidgetPredicate(
+          (w) => w is Text && (w.data ?? '').contains('a3.png (3/3)'),
+        ),
+      );
+
+      // A folder dropped on the field becomes the input as it is.
+      await dragFiles(tester, [other.path], at: field);
+      await _until(tester, find.widgetWithText(TextField, other.path));
+      await _until(
+        tester,
+        find.byWidgetPredicate(
+          (w) => w is Text && (w.data ?? '').contains('z.png (1/1)'),
+        ),
+      );
+
+      // The same file dropped on the preview instead just previews that one image.
+      await dragFiles(tester, [picked.path]);
+      await _until(tester, find.textContaining('3×2 from 3×2'));
+      expect(
+        find.widgetWithText(TextField, other.path),
+        findsOneWidget,
+        reason: 'the input folder is unchanged',
+      );
+
+      root.deleteSync(recursive: true);
+    },
+  );
 }
 
 /// Acts as the operating system dragging files over the window and letting go. The
@@ -268,6 +582,7 @@ Future<void> dragFiles(
   List<String> paths, {
   bool enter = true,
   bool release = true,
+  Offset at = const Offset(400, 300),
 }) async {
   const codec = StandardMethodCodec();
   final messenger = tester.binding.defaultBinaryMessenger;
@@ -278,7 +593,7 @@ Future<void> dragFiles(
         (_) {},
       );
   if (enter) {
-    await send('entered', [400.0, 300.0]);
+    await send('entered', [at.dx, at.dy]);
     await tester.pump();
   }
   if (release) {
@@ -300,6 +615,12 @@ class _Files extends FileSelectorPlatform {
   }) async {
     return XFile(path);
   }
+
+  @override
+  Future<String?> getDirectoryPath({
+    String? initialDirectory,
+    String? confirmButtonText,
+  }) async => path;
 
   @override
   Future<FileSaveLocation?> getSaveLocation({
