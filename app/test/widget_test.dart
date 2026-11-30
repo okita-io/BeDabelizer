@@ -15,7 +15,7 @@ void main() {
     expect(find.byKey(const Key('stack-pane')), findsOneWidget);
     expect(find.byKey(const Key('preview-pane')), findsOneWidget);
     expect(
-      find.text('Open an image to preview the selected line.'),
+      find.text('Open, drop or paste an image to preview the selected line.'),
       findsOneWidget,
     );
     expect(find.text('Add an operation to start.'), findsOneWidget);

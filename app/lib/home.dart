@@ -12,6 +12,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pasteboard/pasteboard.dart';
 
 /// The working window: a stack, a preview, and a batch bar.
 class HomePage extends StatefulWidget {
@@ -521,7 +522,113 @@ class _HomePageState extends State<HomePage> {
     await _openImagePath(_folderImages[next], fromFolder: true);
   }
 
+  /// ⌘V on macOS and Ctrl+V elsewhere, when no text field has the cursor.
+  /// A held key repeats, and those repeats are not further pastes.
+  bool _isPaste(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event is KeyRepeatEvent ||
+        event.logicalKey != LogicalKeyboardKey.keyV) {
+      return false;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    final command = Platform.isMacOS
+        ? keyboard.isMetaPressed
+        : keyboard.isControlPressed;
+    if (!command || keyboard.isShiftPressed || keyboard.isAltPressed) {
+      return false;
+    }
+    final typing = FocusManager.instance.primaryFocus?.context
+        ?.findAncestorWidgetOfExactType<EditableText>();
+    return typing == null;
+  }
+
+  /// Open what the clipboard holds: image files copied in the file manager, as if they
+  /// were dropped, or a picture (a screenshot, an image copied from a browser), which is
+  /// written to a temporary PNG and opened from there.
+  Future<void> _paste() async {
+    final files = await Pasteboard.files();
+    final images = files.where(_looksLikeImage).toList();
+    if (images.isNotEmpty) {
+      await _handleDrop(images);
+      return;
+    }
+    final bytes = await Pasteboard.image;
+    if (!mounted) {
+      return;
+    }
+    if (bytes == null || bytes.isEmpty) {
+      setState(() => _banner = 'The clipboard has no image to paste.');
+      return;
+    }
+    final now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final stamp =
+        '${now.year}${two(now.month)}${two(now.day)}-${two(now.hour)}${two(now.minute)}${two(now.second)}-${now.millisecond.toString().padLeft(3, '0')}';
+    // Windows hands over a bitmap; macOS and Linux hand over PNG.
+    final extension = bytes.length > 1 && bytes[0] == 0x42 && bytes[1] == 0x4d
+        ? 'bmp'
+        : 'png';
+    final folder = Directory('${Directory.systemTemp.path}/bedabelizer-paste')
+      ..createSync(recursive: true);
+    final file = File('${folder.path}/pasted-$stamp.$extension')
+      ..writeAsBytesSync(bytes, flush: true);
+    await _openImagePath(file.path);
+  }
+
+  /// Save the open image through the whole stack to a file the user picks. The format
+  /// follows the file's extension. This is how a pasted image is kept after editing.
+  Future<void> _saveImage() async {
+    final source = _state['image'] as String?;
+    if (source == null) {
+      return;
+    }
+    final name = source.split(RegExp(r'[\\/]')).last;
+    final dot = name.lastIndexOf('.');
+    final stem = dot > 0 ? name.substring(0, dot) : name;
+    final location = await getSaveLocation(
+      suggestedName: '$stem-edited.png',
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'PNG', extensions: ['png']),
+        XTypeGroup(label: 'JPEG', extensions: ['jpg', 'jpeg']),
+        XTypeGroup(label: 'WebP', extensions: ['webp']),
+        XTypeGroup(label: 'TIFF', extensions: ['tif', 'tiff']),
+      ],
+    );
+    if (location == null || !mounted) {
+      return;
+    }
+    var path = location.path;
+    if (!path.contains(RegExp(r'\.[A-Za-z0-9]+$'))) {
+      path = '$path.png';
+    }
+    setState(() => _busy = true);
+    final reply = await _call({'op': 'export_image', 'path': path});
+    if (!mounted) {
+      return;
+    }
+    setState(() => _busy = false);
+    if (reply == null) {
+      return;
+    }
+    final skipped = (reply['skipped'] as List?)?.length ?? 0;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        key: const Key('saved-image'),
+        content: Text(
+          'Saved ${reply['width']}×${reply['height']} to $path'
+          '${skipped > 0 ? '. $skipped line${skipped == 1 ? '' : 's'} with alerts were skipped.' : ''}',
+        ),
+      ),
+    );
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (_isPaste(event)) {
+      if (!_busy) {
+        unawaited(_paste());
+      }
+      return KeyEventResult.handled;
+    }
     if (_picking != null &&
         event is KeyDownEvent &&
         event.logicalKey == LogicalKeyboardKey.escape) {
@@ -903,6 +1010,14 @@ class _HomePageState extends State<HomePage> {
                 icon: const Icon(Icons.redo),
               ),
               IconButton(
+                key: const Key('paste-image'),
+                tooltip: Platform.isMacOS
+                    ? 'Paste image (⌘V)'
+                    : 'Paste image (Ctrl+V)',
+                onPressed: _busy ? null : _paste,
+                icon: const Icon(Icons.content_paste),
+              ),
+              IconButton(
                 key: const Key('settings'),
                 tooltip: 'Settings and downloads',
                 onPressed: _openSettings,
@@ -1093,7 +1208,12 @@ class _HomePageState extends State<HomePage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
+              // Wraps onto a second line when the stack pane is narrow.
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
                 children: [
                   _barCheck(
                     key: const Key('dry-run'),
@@ -1101,24 +1221,42 @@ class _HomePageState extends State<HomePage> {
                     value: _dryRun,
                     onChanged: (value) => setState(() => _dryRun = value),
                   ),
-                  const Spacer(),
-                  FilledButton(
-                    key: const Key('run-batch'),
-                    style: FilledButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    onPressed: block == null && !_busy ? _run : null,
-                    child: Text(_dryRun ? 'Dry run' : 'Run'),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      OutlinedButton(
+                        key: const Key('save-image'),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: _state['image'] != null && !_busy
+                            ? _saveImage
+                            : null,
+                        child: const Text('Save image'),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        key: const Key('run-batch'),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: block == null && !_busy ? _run : null,
+                        child: Text(_dryRun ? 'Dry run' : 'Run'),
+                      ),
+                      if (_batchRunning) ...[
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          key: const Key('cancel-batch'),
+                          onPressed: _cancelBatch,
+                          child: const Text('Cancel'),
+                        ),
+                      ],
+                    ],
                   ),
-                  if (_batchRunning) ...[
-                    const SizedBox(width: 8),
-                    OutlinedButton(
-                      key: const Key('cancel-batch'),
-                      onPressed: _cancelBatch,
-                      child: const Text('Cancel'),
-                    ),
-                  ],
                 ],
               ),
             ],
@@ -1781,7 +1919,9 @@ class _HomePageState extends State<HomePage> {
           if (_preview == null)
             const Expanded(
               child: Center(
-                child: Text('Open an image to preview the selected line.'),
+                child: Text(
+                  'Open, drop or paste an image to preview the selected line.',
+                ),
               ),
             )
           else ...[

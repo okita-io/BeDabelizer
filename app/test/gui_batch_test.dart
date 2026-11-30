@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:bedabelizer/engine.dart';
+import 'package:bedabelizer/eyedropper.dart';
 import 'package:bedabelizer/main.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/services.dart';
@@ -125,6 +126,77 @@ void main() {
     root.deleteSync(recursive: true);
   });
 
+  testWidgets(
+    'a pasted picture opens in the preview and Save image keeps the edited result',
+    (tester) async {
+      final engine = FfiEngine(background: false);
+      await engine.call({'op': 'new'});
+      await engine.call({'op': 'close_image'});
+      final root = Directory.systemTemp.createTempSync('bedabelizer-paste-');
+      // The clipboard, as the pasteboard plugin reports it.
+      Uint8List? clipboard;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('pasteboard'),
+        (call) async => switch (call.method) {
+          'files' => <String>[],
+          'image' => clipboard,
+          _ => null,
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('pasteboard'),
+          null,
+        ),
+      );
+      tester.view.physicalSize = const Size(1100, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        BeDabelizerApp(engine: FfiEngine(background: false)),
+      );
+      await _until(tester, find.text('Add an operation to start.'));
+      expect(
+        tester
+            .widget<OutlinedButton>(find.byKey(const Key('save-image')))
+            .onPressed,
+        isNull,
+        reason: 'nothing to save before an image is open',
+      );
+
+      // An empty clipboard says so.
+      await tester.tap(find.byKey(const Key('paste-image')));
+      await _until(tester, find.text('The clipboard has no image to paste.'));
+
+      clipboard = Uint8List.fromList(_png(6, 3, [200, 40, 10]));
+      final paste = Platform.isMacOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      await tester.sendKeyDownEvent(paste);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(paste);
+      await _until(tester, find.textContaining('6×3 from 6×3'));
+      expect(find.textContaining('pasted-'), findsWidgets);
+
+      await _add(tester, 'invert (color');
+      await tester.tap(find.text('Invert (color only)').last);
+      await _until(tester, find.textContaining('Invert (color only)'));
+
+      final saved = File('${root.path}/kept.png');
+      FileSelectorPlatform.instance = _Files(saved.path);
+      await tester.tap(find.byKey(const Key('save-image')));
+      await _untilFile(tester, saved);
+      await _until(tester, find.byKey(const Key('saved-image')));
+      final image = decodePng(saved.readAsBytesSync())!;
+      expect((image.width, image.height), (6, 3));
+      expect(image.colorAt(1, 1), const Color(0xff37d7f5), reason: 'inverted');
+
+      await engine.call({'op': 'new'});
+      root.deleteSync(recursive: true);
+    },
+  );
+
   testWidgets('dropping an image on the window previews it through the stack', (
     tester,
   ) async {
@@ -157,7 +229,7 @@ void main() {
     await tester.tap(find.text('Apply'));
     await _until(tester, find.textContaining('percent 50'));
     expect(
-      find.text('Open an image to preview the selected line.'),
+      find.text('Open, drop or paste an image to preview the selected line.'),
       findsOneWidget,
     );
 
@@ -178,7 +250,7 @@ void main() {
       reason: 'the title above the preview names the image',
     );
     expect(
-      find.text('Open an image to preview the selected line.'),
+      find.text('Open, drop or paste an image to preview the selected line.'),
       findsNothing,
     );
     expect(

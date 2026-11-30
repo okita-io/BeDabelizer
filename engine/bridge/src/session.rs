@@ -160,6 +160,7 @@ pub fn call(request: &str) -> String {
         ("batch", Some(value)) => return call_batch(value),
         ("preview", Some(value)) => return call_preview(value),
         ("open_image", Some(value)) => return call_open_image(value),
+        ("export_image", Some(value)) => return call_export_image(value),
         ("wait_change", Some(value)) => {
             let since = value.get("since").and_then(Value::as_u64).unwrap_or(0);
             let wait_ms = value
@@ -291,6 +292,76 @@ fn call_preview(value: &Value) -> String {
         &lock_session(),
         result.map(|preview| json!({ "preview": preview })),
     )
+}
+
+/// Save the open image through the whole stack (or `through`) to `path`, at full size.
+/// The format comes from the file extension. Lines with alerts are skipped, as in the
+/// preview, and Save lines in the stack do not run.
+fn call_export_image(value: &Value) -> String {
+    let path = match required_str(value, "path") {
+        Ok(path) => PathBuf::from(path),
+        Err(err) => return fail(err),
+    };
+    let job = make_job(&lock_session(), Quality::Full).map(|mut job| {
+        job.through = job.stack.lines().len().checked_sub(1);
+        apply_preview_options(&mut job, value);
+        job.show_selection = false;
+        job
+    });
+    let result = match job {
+        Some(job) => export_image(&job, &path),
+        None => Err(EngineError::new(
+            ErrorCode::Usage,
+            "open an image before saving one",
+        )),
+    };
+    respond(&lock_session(), result)
+}
+
+fn export_image(job: &PreviewJob, path: &std::path::Path) -> Result<Value, EngineError> {
+    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+    let format = OutputFormat::parse(extension).ok_or_else(|| {
+        EngineError::new(
+            ErrorCode::Usage,
+            format!("\"{extension}\" is not a format this app can write; use .png, .jpg, .webp or another listed format"),
+        )
+    })?;
+    let mut cache = job
+        .cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rendered = render(
+        &mut cache,
+        &job.stack,
+        &job.registry,
+        &Backends::available(),
+        &job.settings,
+        &job.path,
+        job.through,
+        Quality::Full,
+        &CancelToken::new(),
+    )?;
+    drop(cache);
+    let bytes = io::encode(
+        &rendered.image,
+        &FormatState {
+            format,
+            quality: 90,
+            lossless: true,
+            background: Rgba::new(255, 255, 255, 255),
+        },
+    )?;
+    io::atomic_write(path, &bytes)?;
+    Ok(json!({
+        "path": path.display().to_string(),
+        "width": rendered.image.width(),
+        "height": rendered.image.height(),
+        "skipped": rendered
+            .alerts
+            .iter()
+            .map(|alert| alert.line_id.clone())
+            .collect::<Vec<_>>(),
+    }))
 }
 
 fn call_open_image(value: &Value) -> String {
@@ -1688,6 +1759,67 @@ mod tests {
                     .unwrap();
             assert_eq!(refused["ok"], false, "no download without the license");
         }
+    }
+
+    #[test]
+    fn export_saves_the_open_image_through_the_stack_in_the_chosen_format() {
+        let dir =
+            std::env::temp_dir().join(format!("bedabelizer-bridge-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let _serial = GLOBAL_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        write_png(&dir.join("in.png"), 6, 4);
+        // `export_image` goes through the process-wide session, like the window.
+        call(r#"{"op":"new"}"#);
+        // Two inverts cancel. The window shows only the first, but saving runs them both.
+        call(&json!({"op": "insert", "fn": "invert_color"}).to_string());
+        call(&json!({"op": "insert", "fn": "invert_color"}).to_string());
+        call(&json!({"op": "select", "index": 0}).to_string());
+        call(&json!({"op": "open_image", "path": dir.join("in.png")}).to_string());
+        for name in ["out.png", "out.jpg", "out.webp"] {
+            let target = dir.join(name);
+            let reply: Value = serde_json::from_str(&call(
+                &json!({"op": "export_image", "path": target}).to_string(),
+            ))
+            .unwrap();
+            assert_eq!(reply["ok"], true, "{reply}");
+            assert_eq!(
+                (reply["width"].as_u64(), reply["height"].as_u64()),
+                (Some(6), Some(4))
+            );
+            let (image, _) = io::decode(&target, &Settings::default()).unwrap();
+            let pixel = image.pixel(2, 2);
+            // The source is (30, 60, 90), and the whole stack gives it back.
+            assert!(
+                pixel[0].abs_diff(30) <= 3 && pixel[2].abs_diff(90) <= 3,
+                "{name}: {pixel:?}"
+            );
+        }
+        let shown: Value = serde_json::from_str(&call(
+            &json!({"op": "export_image", "path": dir.join("first.png"), "through": 0}).to_string(),
+        ))
+        .unwrap();
+        assert_eq!(shown["ok"], true);
+        let (first, _) = io::decode(&dir.join("first.png"), &Settings::default()).unwrap();
+        assert!(
+            first.pixel(0, 0)[0].abs_diff(225) <= 3,
+            "through the first line only"
+        );
+        let bad: Value = serde_json::from_str(&call(
+            &json!({"op": "export_image", "path": dir.join("out.xyz")}).to_string(),
+        ))
+        .unwrap();
+        assert_eq!(bad["ok"], false);
+        call(r#"{"op":"close_image"}"#);
+        let closed: Value = serde_json::from_str(&call(
+            &json!({"op": "export_image", "path": dir.join("again.png")}).to_string(),
+        ))
+        .unwrap();
+        assert_eq!(closed["ok"], false, "nothing is open");
+        call(r#"{"op":"new"}"#);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
