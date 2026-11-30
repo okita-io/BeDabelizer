@@ -10,6 +10,8 @@ class _Components implements Engine {
   final accepted = <String>{};
   String? running;
   bool coreml = false;
+  bool gpu = false;
+  bool gpuAvailable = true;
 
   Map<String, dynamic> _component(String id, String name, int bytes) => {
     'id': id,
@@ -45,6 +47,17 @@ class _Components implements Engine {
     ],
     'coreml': coreml,
     'coreml_supported': true,
+    'gpu': {
+      'enabled': gpu,
+      'available': gpuAvailable,
+      'adapter': gpuAvailable ? 'Apple M4' : null,
+      'backend': gpuAvailable ? 'Metal' : null,
+      'reason': gpuAvailable ? null : 'no usable GPU',
+      'operations': [
+        {'id': 'blur_gauss', 'name': 'Blur (Gaussian)'},
+        {'id': 'glow', 'name': 'Glow'},
+      ],
+    },
     'memory_bytes': 25769803776,
   };
 
@@ -64,7 +77,12 @@ class _Components implements Engine {
       case 'component_remove':
         installed.remove(id);
       case 'components_settings':
-        coreml = request['coreml'] == true;
+        if (request.containsKey('coreml')) {
+          coreml = request['coreml'] == true;
+        }
+        if (request.containsKey('gpu')) {
+          gpu = request['gpu'] == true;
+        }
     }
     return _status();
   }
@@ -144,19 +162,72 @@ void main() {
     (tester) async {
       final engine = await _open(tester);
       engine.accepted.add('onnxruntime');
+      await tester.ensureVisible(find.byKey(const Key('coreml')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('coreml')));
       await tester.pump();
       await tester.pump();
       expect(engine.coreml, isTrue);
+      await tester.ensureVisible(find.byKey(const Key('download-onnxruntime')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('download-onnxruntime')));
       await tester.pump();
       await tester.pump();
       expect(find.byKey(const Key('license-text')), findsNothing);
       expect(engine.running, 'onnxruntime');
+      await tester.ensureVisible(find.byKey(const Key('cancel-onnxruntime')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('cancel-onnxruntime')));
       await tester.pump();
       await tester.pump();
       expect(engine.running, isNull);
     },
   );
+
+  testWidgets('Enable GPU switches the GPU on and lists what it speeds up', (
+    tester,
+  ) async {
+    final engine = await _open(tester);
+    expect(find.text('Enable GPU'), findsOneWidget);
+    expect(find.textContaining('Apple M4 (Metal)'), findsOneWidget);
+    expect(find.byKey(const Key('gpu-op-blur_gauss')), findsOneWidget);
+    expect(find.byKey(const Key('gpu-op-glow')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('gpu')));
+    await tester.pump();
+    await tester.pump();
+    expect(engine.gpu, isTrue);
+    expect(
+      tester.widget<SwitchListTile>(find.byKey(const Key('gpu'))).value,
+      isTrue,
+    );
+    final call = engine.calls.lastWhere(
+      (c) => c['op'] == 'components_settings',
+    );
+    expect(
+      call.containsKey('coreml'),
+      isFalse,
+      reason: 'only the GPU choice changes',
+    );
+  });
+
+  testWidgets('without a GPU the switch is off, disabled and says why', (
+    tester,
+  ) async {
+    final engine = _Components()..gpuAvailable = false;
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SettingsDialog(engine: engine)),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    final tile = tester.widget<SwitchListTile>(find.byKey(const Key('gpu')));
+    expect(tile.onChanged, isNull);
+    expect(tile.value, isFalse);
+    expect(find.textContaining('no usable GPU'), findsOneWidget);
+  });
 }

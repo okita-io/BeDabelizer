@@ -944,7 +944,11 @@ class _HomePageState extends State<HomePage> {
       return 'Fix the alerts before running.';
     }
     if (!_pickedList && _input == null) {
-      return 'Choose an input folder.';
+      // A single open image (a pasted one, say) needs no folder: its edits are kept with
+      // Save image. Run is for processing a whole folder.
+      return _state['image'] != null
+          ? 'Run processes a folder: choose an input folder. To keep this image, add operations and use Save image.'
+          : 'Choose an input folder.';
     }
     if (!_pickedList && _output == null) {
       return 'Choose an output folder.';
@@ -1958,6 +1962,8 @@ class _HomePageState extends State<HomePage> {
                           onSelected: (on) {
                             setState(() {
                               _compare = on;
+                              // Each reveal starts with the line in the middle.
+                              _split = 0.5;
                               if (!on) {
                                 _before = null;
                                 _compareNote = null;
@@ -2338,6 +2344,37 @@ class _CatalogDialogState extends State<_CatalogDialog> {
                         '${spec['category']} · ${spec['id']}',
                         style: const TextStyle(fontSize: 11),
                       ),
+                      // Operations whose heavy step can run on the GPU (Settings).
+                      trailing: spec['gpu'] == true
+                          ? Tooltip(
+                              message:
+                                  'Can run on the GPU (Settings, Enable GPU)',
+                              child: Container(
+                                key: Key('gpu-tag-${spec['id']}'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  border: Border.all(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary,
+                                  ),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  'GPU',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary,
+                                  ),
+                                ),
+                              ),
+                            )
+                          : null,
                       onTap: () => Navigator.pop(context, spec['id'] as String),
                     ),
                 ],

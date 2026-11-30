@@ -126,6 +126,29 @@ void main() {
     root.deleteSync(recursive: true);
   });
 
+  testWidgets('the catalog tags the operations that can run on the GPU', (
+    tester,
+  ) async {
+    // The engine keeps one document for the whole process, so start from a clean one.
+    final engine = FfiEngine(background: false);
+    await engine.call({'op': 'new'});
+    await engine.call({'op': 'close_image'});
+    await tester.pumpWidget(
+      BeDabelizerApp(engine: FfiEngine(background: false)),
+    );
+    await _until(tester, find.text('Add an operation to start.'));
+    await _add(tester, 'blur (');
+    await _until(tester, find.byKey(const Key('gpu-tag-blur_gauss')));
+    expect(find.byKey(const Key('gpu-tag-blur_box')), findsOneWidget);
+    expect(
+      find.byKey(const Key('gpu-tag-blur_motion')),
+      findsNothing,
+      reason: 'motion blur stays on the CPU',
+    );
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pump();
+  });
+
   testWidgets(
     'a pasted picture opens in the preview and Save image keeps the edited result',
     (tester) async {
@@ -178,6 +201,11 @@ void main() {
       await tester.sendKeyUpEvent(paste);
       await _until(tester, find.textContaining('6×3 from 6×3'));
       expect(find.textContaining('pasted-'), findsWidgets);
+      expect(
+        find.textContaining('use Save image'),
+        findsOneWidget,
+        reason: 'with no folder, the bar points at Save image instead of Run',
+      );
 
       await _add(tester, 'invert (color');
       await tester.tap(find.text('Invert (color only)').last);

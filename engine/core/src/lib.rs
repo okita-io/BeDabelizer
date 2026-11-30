@@ -19,6 +19,7 @@ mod features;
 mod filters;
 mod flow;
 mod geometry;
+pub mod gpu;
 pub mod image;
 pub mod io;
 mod metadata;

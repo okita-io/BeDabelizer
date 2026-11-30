@@ -239,6 +239,54 @@ class _SettingsDialogState extends State<SettingsDialog> {
     );
   }
 
+  /// The GPU switch, which GPU was found, and the operations it speeds up.
+  Widget _gpuSection(Map<String, dynamic> gpu) {
+    final theme = Theme.of(context);
+    final available = gpu['available'] == true;
+    final operations = _list(gpu['operations']);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Processing', style: theme.textTheme.titleMedium),
+        SwitchListTile(
+          key: const Key('gpu'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Enable GPU'),
+          subtitle: Text(
+            available
+                ? 'Runs the operations below on ${gpu['adapter']} (${gpu['backend']}). Images under 512 × 512 and anything the GPU cannot take stay on the CPU. Results can differ from the CPU by one level in places.'
+                : 'Not available: ${gpu['reason']}',
+            key: const Key('gpu-status'),
+          ),
+          value: available && gpu['enabled'] == true,
+          onChanged: available
+              ? (on) async => _apply(
+                  await widget.engine.call({
+                    'op': 'components_settings',
+                    'gpu': on,
+                  }),
+                )
+              : null,
+        ),
+        Text('GPU-enabled operations', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final op in operations)
+              Chip(
+                key: Key('gpu-op-${op['id']}'),
+                avatar: const Icon(Icons.memory, size: 16),
+                label: Text(op['name'] as String? ?? '${op['id']}'),
+                visualDensity: VisualDensity.compact,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final status = _status;
@@ -259,6 +307,10 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (status['gpu'] is Map) ...[
+                      _gpuSection(status['gpu'] as Map<String, dynamic>),
+                      const Divider(height: 24),
+                    ],
                     Text(
                       'Optional components',
                       style: theme.textTheme.titleMedium,

@@ -447,6 +447,16 @@ fn components_status() -> String {
             })
         })
     });
+    let mut gpu = bedabelizer_core::gpu::status_json();
+    gpu["operations"] = json!(
+        builtin_registry()
+            .list(Backends::available())
+            .iter()
+            .filter(|spec| spec.gpu)
+            .map(|spec| json!({ "id": spec.id, "name": spec.name }))
+            .collect::<Vec<_>>()
+    );
+    status["gpu"] = gpu;
     status["ok"] = json!(true);
     status.to_string()
 }
@@ -536,6 +546,16 @@ fn components_settings(value: &Value) -> Result<(), EngineError> {
     let mut choices = components::choices();
     if let Some(on) = value.get("coreml").and_then(Value::as_bool) {
         choices.coreml = on;
+    }
+    if let Some(on) = value.get("gpu").and_then(Value::as_bool) {
+        choices.gpu = on;
+        bedabelizer_core::gpu::set_enabled(on);
+        // Cached previews were made the other way; they differ by a level here and there.
+        lock_session()
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
     components::save_choices(&choices)
 }
@@ -1749,6 +1769,24 @@ mod tests {
             .map(|entry| entry["id"].as_str().unwrap())
             .collect();
         assert_eq!(planned, ["ffmpeg", "imagemagick", "opencv"]);
+        let gpu_ops: Vec<&str> = status["gpu"]["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|op| op["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            gpu_ops,
+            [
+                "blur_gauss",
+                "blur_box",
+                "sharpen_simple",
+                "sharpen_unsharp",
+                "drop_shadow",
+                "glow"
+            ]
+        );
+        assert!(status["gpu"]["available"].is_boolean());
 
         let unknown: Value =
             serde_json::from_str(&call(r#"{"op":"component_install","id":"nope"}"#)).unwrap();

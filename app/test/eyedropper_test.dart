@@ -847,6 +847,19 @@ void main() {
       CompareView view() =>
           tester.widget<CompareView>(find.byKey(const Key('compare-view')));
       expect(view().split, 0.5);
+      Rect picture() => tester.getRect(find.byKey(const Key('compare-view')));
+      double lineX() =>
+          tester.getCenter(find.byKey(const Key('compare-line'))).dx;
+      expect(
+        lineX(),
+        closeTo(picture().center.dx, 1),
+        reason: 'the line starts in the middle of the picture',
+      );
+      expect(
+        tester.getRect(find.byKey(const Key('compare-after'))),
+        picture(),
+        reason: 'the reveal covers exactly the picture',
+      );
       // Drag the line most of the way right.
       final rect = tester.getRect(find.byKey(const Key('compare-view')));
       final line = tester.getCenter(find.byKey(const Key('compare-line')));
@@ -869,6 +882,12 @@ void main() {
         find.byKey(const Key('compare-view')),
         present: false,
       );
+      // Switched on again, it starts in the middle, not where it was left.
+      await tester.tap(find.byKey(const Key('compare')));
+      await _until(tester, find.byKey(const Key('compare-view')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(view().split, 0.5);
+      expect(lineX(), closeTo(picture().center.dx, 1));
       await engine.call({'op': 'new'});
       root.deleteSync(recursive: true);
     },

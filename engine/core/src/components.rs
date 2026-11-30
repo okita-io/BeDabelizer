@@ -269,6 +269,9 @@ pub struct Choices {
     /// Let ONNX Runtime use Core ML (the Neural Engine and GPU) on macOS.
     #[serde(default)]
     pub coreml: bool,
+    /// Run the GPU-enabled operations on the GPU.
+    #[serde(default)]
+    pub gpu: bool,
 }
 
 fn choices_path() -> PathBuf {
@@ -799,6 +802,7 @@ mod tests {
         let choices = Choices {
             accepted: ["birefnet".to_owned()].into_iter().collect(),
             coreml: true,
+            gpu: true,
         };
         let text = serde_json::to_string(&choices).unwrap();
         assert_eq!(serde_json::from_str::<Choices>(&text).unwrap(), choices);

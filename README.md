@@ -186,7 +186,11 @@ OpenCV is linked into the engine rather than called as a program, so it is chose
 
 ## Settings and downloads
 
-The gear at the top right opens Settings. It lists the optional components the app can download, each with its license, its size and a Download button. Nothing is downloaded until you read and accept the license. Every file is checked against a fixed SHA-256 before it is put in place, and **Remove** deletes it again.
+The gear at the top right opens Settings.
+
+**Enable GPU** runs the heavy step of six operations on the graphics card: Blur (Gaussian), Blur (box), Sharpen, Sharpen (unsharp mask), Drop shadow and Glow. Settings names the GPU it found (Metal on macOS, Vulkan on Linux, Direct3D 12 on Windows) and lists those operations, and the catalog tags them **GPU**. It is off by default. Images under 512 × 512, and any image the GPU cannot take, stay on the CPU. A GPU result can differ from the CPU by one level in places, because the GPU rounds each pixel on its own. Measured on an Apple M4 with 24 images and a blur, unsharp and glow stack: 2.5 s → 0.7 s at 1600 × 1103, and 28 s → 3.8 s at 4000 × 2758.
+
+The same panel lists the optional components the app can download, each with its license, its size and a Download button. Nothing is downloaded until you read and accept the license. Every file is checked against a fixed SHA-256 before it is put in place, and **Remove** deletes it again.
 
 | Component | License | Download | Notes |
 | --- | --- | --- | --- |
@@ -554,6 +558,7 @@ BeDabelizer/
 │   │   │   color.rs, filters.rs, features.rs, composite.rs, metadata.rs, flow.rs
 │   │   ├── opencv_ops.rs              operations that need OpenCV (`--features opencv`)
 │   │   ├── components.rs, ml.rs, subject.rs   downloads, ONNX Runtime, background removal
+│   │   ├── gpu.rs, gpu.wgsl           GPU blur through wgpu (Settings, Enable GPU)
 │   │   │                              the operations, by group
 │   │   ├── control.rs                 the socket that lets other programs drive the app
 │   │   └── conformance.rs, verify.rs  checks every operation must pass

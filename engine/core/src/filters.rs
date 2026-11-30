@@ -82,8 +82,8 @@ fn radius(spec: OpSpec, help: &'static str) -> OpSpec {
     )
 }
 
-impl Operation for Filter {
-    fn spec(&self) -> OpSpec {
+impl Filter {
+    fn base_spec(&self) -> OpSpec {
         match self.0 {
             Kind::Gauss => radius(
                 spec("blur_gauss", "Blur (Gaussian)", "blur"),
@@ -207,6 +207,18 @@ impl Operation for Filter {
                         .label("Amount")
                         .help("0 is unchanged."),
                 ),
+        }
+    }
+}
+
+impl Operation for Filter {
+    fn spec(&self) -> OpSpec {
+        let spec = self.base_spec();
+        match self.0 {
+            Kind::Gauss | Kind::Box | Kind::Sharpen | Kind::Unsharp | Kind::Shadow | Kind::Glow => {
+                spec.gpu()
+            }
+            _ => spec,
         }
     }
 
@@ -410,7 +422,29 @@ fn kernel(radius: f64) -> Vec<f64> {
     weights
 }
 
+#[cfg(test)]
+pub(crate) fn kernel_for_tests(radius: f64) -> Vec<f64> {
+    kernel(radius)
+}
+
+#[cfg(test)]
+pub(crate) fn separable_for_tests(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    weights: &[f64],
+) -> Vec<u8> {
+    separable_cpu(pixels, width, height, weights)
+}
+
+/// The blur behind Gaussian and box blur, sharpen, shadow and glow. The GPU takes it when
+/// it is switched on and the image is large enough (see `gpu`); otherwise the CPU does.
 fn separable(pixels: &[u8], width: u32, height: u32, weights: &[f64]) -> Vec<u8> {
+    crate::gpu::separable(pixels, width, height, weights)
+        .unwrap_or_else(|| separable_cpu(pixels, width, height, weights))
+}
+
+fn separable_cpu(pixels: &[u8], width: u32, height: u32, weights: &[f64]) -> Vec<u8> {
     let rad = weights.len() as i32 / 2;
     let mut horizontal = vec![[0.0; 4]; pixels.len() / 4];
     for y in 0..height {

@@ -15,6 +15,7 @@ pub fn spec_json(spec: &OpSpec) -> Value {
         "category": category_name(spec.category),
         "backend": backend_name(spec.backend),
         "changes_geometry": spec.changes_geometry,
+        "gpu": spec.gpu,
         "inputs": spec.inputs.iter().map(|slot| json!({
             "name": slot.name,
             "type": slot.ty.as_str(),

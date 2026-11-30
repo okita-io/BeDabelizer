@@ -114,6 +114,8 @@ pub struct OpSpec {
     pub changes_geometry: bool,
     /// When set, the operation changes the canvas only while this Bool parameter is on.
     pub geometry_when: Option<&'static str>,
+    /// The operation's heavy step can run on the GPU when the GPU is switched on.
+    pub gpu: bool,
 }
 
 impl OpSpec {
@@ -130,7 +132,15 @@ impl OpSpec {
             outputs: Vec::new(),
             changes_geometry: false,
             geometry_when: None,
+            gpu: false,
         }
+    }
+
+    /// Mark the operation as one whose heavy step can run on the GPU.
+    #[must_use]
+    pub fn gpu(mut self) -> Self {
+        self.gpu = true;
+        self
     }
 
     #[must_use]
