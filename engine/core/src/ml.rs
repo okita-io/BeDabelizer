@@ -1,0 +1,260 @@
+//! Background removal with BiRefNet, run by ONNX Runtime on this computer.
+//!
+//! The runtime library and the models are downloaded components (see `components`). The
+//! runtime is loaded the first time a model runs. A loaded model stays in memory while it
+//! is in use and is dropped after a minute without use, because BiRefNet holds several
+//! gigabytes while loaded.
+//!
+//! The model sees the picture at 1024 × 1024, as in the BiRefNet reference code. Its mask
+//! is scaled back to the picture's size with a bilinear filter.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, Once, OnceLock};
+use std::time::{Duration, Instant};
+
+use image::{GrayImage, RgbImage, imageops::FilterType};
+use ort::session::Session;
+use ort::session::builder::AutoDevicePolicy;
+use ort::value::TensorRef;
+
+use crate::components::{self, Id};
+use crate::error::{EngineError, ErrorCode, Result};
+use crate::image::Image;
+use crate::value::Mask;
+
+const SIDE: u32 = 1024;
+const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
+const STD: [f32; 3] = [0.229, 0.224, 0.225];
+/// Pick the full model by default from this much memory.
+const FULL_MODEL_MEMORY: u64 = 15 * 1024 * 1024 * 1024;
+const IDLE: Duration = Duration::from_secs(60);
+
+/// The runtime and at least one model are installed.
+#[must_use]
+pub fn ready() -> bool {
+    components::installed(Id::OnnxRuntime).is_some()
+        && (components::installed(Id::BiRefNetLite).is_some()
+            || components::installed(Id::BiRefNet).is_some())
+}
+
+/// The model file for a "model" setting: `auto`, `lite` or `full`.
+pub fn pick_model(choice: &str) -> Result<PathBuf> {
+    let lite = components::installed(Id::BiRefNetLite);
+    let full = components::installed(Id::BiRefNet);
+    let missing = |name: &str| {
+        EngineError::new(
+            ErrorCode::BackendMissing,
+            format!("the {name} model is not downloaded (Settings, Components)"),
+        )
+    };
+    match choice {
+        "lite" => lite.ok_or_else(|| missing("BiRefNet Lite")),
+        "full" => full.ok_or_else(|| missing("BiRefNet")),
+        _ => {
+            let roomy = components::memory_bytes().is_some_and(|bytes| bytes >= FULL_MODEL_MEMORY);
+            match (full, lite) {
+                (Some(full), _) if roomy => Ok(full),
+                (_, Some(lite)) => Ok(lite),
+                (Some(full), None) => Ok(full),
+                (None, None) => Err(missing("background-removal")),
+            }
+        }
+    }
+}
+
+fn failed(err: impl std::fmt::Display) -> EngineError {
+    EngineError::new(ErrorCode::BackendFailed, format!("ONNX Runtime: {err}"))
+}
+
+fn environment() -> Result<&'static ort::environment::Environment> {
+    // Only a successful start is remembered. A missing library or a bad file must be
+    // tried again after the user downloads or replaces it. Two threads must not each
+    // load the runtime.
+    static ENV: OnceLock<ort::environment::Environment> = OnceLock::new();
+    static STARTING: Mutex<()> = Mutex::new(());
+    if let Some(env) = ENV.get() {
+        return Ok(env);
+    }
+    let _starting = STARTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(env) = ENV.get() {
+        return Ok(env);
+    }
+    let library = components::installed(Id::OnnxRuntime).ok_or_else(|| {
+        EngineError::new(
+            ErrorCode::BackendMissing,
+            "ONNX Runtime is not downloaded (Settings, Components)",
+        )
+    })?;
+    let env = ort::init_from(&library)
+        .map_err(|err| EngineError::new(ErrorCode::BackendMissing, format!("ONNX Runtime: {err}")))?
+        .with_name("BeDabelizer")
+        .build()
+        .map_err(failed)?;
+    let _ = ENV.set(env);
+    ENV.get().ok_or_else(|| failed("did not start"))
+}
+
+struct Loaded {
+    model: PathBuf,
+    coreml: bool,
+    session: Session,
+    used: Instant,
+}
+
+static LOADED: Mutex<Option<Loaded>> = Mutex::new(None);
+
+/// Drop the loaded model after a minute without use.
+fn start_reaper() {
+    static REAPER: Once = Once::new();
+    REAPER.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("bedabelizer-model-reaper".to_owned())
+            .spawn(|| {
+                loop {
+                    std::thread::sleep(Duration::from_secs(10));
+                    let mut loaded = LOADED
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if loaded.as_ref().is_some_and(|l| l.used.elapsed() > IDLE) {
+                        *loaded = None;
+                    }
+                }
+            });
+    });
+}
+
+fn load(model: &Path, coreml: bool) -> Result<Session> {
+    let env = environment()?;
+    // Core ML can be much faster on Apple silicon but compiles the model on first use;
+    // the CPU path is the one that always works.
+    let policy = if coreml {
+        AutoDevicePolicy::MaxEfficiency
+    } else {
+        AutoDevicePolicy::PreferCPU
+    };
+    Session::builder(env)
+        .map_err(failed)?
+        .with_auto_device(policy)
+        .map_err(|err| failed(err.to_string()))?
+        .commit_from_file(model)
+        .map_err(failed)
+}
+
+/// The subject of `image` as a soft mask the size of the image.
+pub fn subject_mask(image: &Image, model: &Path) -> Result<Mask> {
+    let (width, height) = (image.width(), image.height());
+    let rgb = RgbImage::from_raw(
+        width,
+        height,
+        image
+            .to_rgba8_vec()
+            .chunks_exact(4)
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect(),
+    )
+    .ok_or_else(|| failed("image buffer"))?;
+    let input = image::imageops::resize(&rgb, SIDE, SIDE, FilterType::Triangle);
+    let plane = (SIDE * SIDE) as usize;
+    let mut data = vec![0f32; 3 * plane];
+    for (index, pixel) in input.pixels().enumerate() {
+        for channel in 0..3 {
+            data[channel * plane + index] =
+                (f32::from(pixel.0[channel]) / 255.0 - MEAN[channel]) / STD[channel];
+        }
+    }
+
+    let coreml = components::choices().coreml && std::env::consts::OS == "macos";
+    let mut guard = LOADED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let reuse = guard
+        .as_ref()
+        .is_some_and(|l| l.model == model && l.coreml == coreml);
+    if !reuse {
+        // Free the old model before loading the next one; two at once may not fit.
+        *guard = None;
+        *guard = Some(Loaded {
+            model: model.to_path_buf(),
+            coreml,
+            session: load(model, coreml)?,
+            used: Instant::now(),
+        });
+        start_reaper();
+    }
+    let loaded = guard.as_mut().ok_or_else(|| failed("no model loaded"))?;
+    loaded.used = Instant::now();
+    let shape = [1usize, 3, SIDE as usize, SIDE as usize];
+    let tensor = TensorRef::from_array_view((shape, &*data)).map_err(failed)?;
+    let outputs = loaded.session.run(ort::inputs![tensor]).map_err(failed)?;
+    let last = outputs
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| failed("no output"))?;
+    let (_, logits) = outputs[last].try_extract_tensor::<f32>().map_err(failed)?;
+    if logits.len() != plane {
+        return Err(failed(format!(
+            "expected a {SIDE} × {SIDE} mask, got {} values",
+            logits.len()
+        )));
+    }
+    let small = GrayImage::from_raw(
+        SIDE,
+        SIDE,
+        logits.iter().map(|&logit| sigmoid_byte(logit)).collect(),
+    )
+    .ok_or_else(|| failed("mask buffer"))?;
+    drop(outputs);
+    loaded.used = Instant::now();
+    drop(guard);
+    let full = image::imageops::resize(&small, width, height, FilterType::Triangle);
+    Mask::new(width, height, full.into_raw())
+}
+
+fn sigmoid_byte(logit: f32) -> u8 {
+    (255.0 / (1.0 + (-logit).exp())).round().clamp(0.0, 255.0) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logits_become_mask_bytes() {
+        assert_eq!(sigmoid_byte(-30.0), 0);
+        assert_eq!(sigmoid_byte(0.0), 128);
+        assert_eq!(sigmoid_byte(30.0), 255);
+        assert_eq!(sigmoid_byte(f32::NAN), 0);
+    }
+
+    /// Runs the real model when `BEDABELIZER_TEST_MODELS` is set and the components are
+    /// installed (it takes several seconds and gigabytes of memory).
+    #[test]
+    fn a_dark_square_on_white_is_the_subject() {
+        if std::env::var_os("BEDABELIZER_TEST_MODELS").is_none() || !ready() {
+            eprintln!("skipped: set BEDABELIZER_TEST_MODELS with the components installed");
+            return;
+        }
+        let (w, h) = (320u32, 240u32);
+        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let inside = (100..220).contains(&x) && (60..180).contains(&y);
+                pixels.extend(if inside {
+                    [30, 60, 160, 255]
+                } else {
+                    [245, 245, 245, 255]
+                });
+            }
+        }
+        let image = Image::from_rgba8(w, h, pixels).unwrap();
+        let model = pick_model("lite").unwrap();
+        let started = Instant::now();
+        let mask = subject_mask(&image, &model).unwrap();
+        eprintln!("inference took {:?}", started.elapsed());
+        let at = |x: u32, y: u32| mask.data[(y * w + x) as usize];
+        assert!(at(160, 120) > 200, "center {}", at(160, 120));
+        assert!(at(10, 10) < 50, "corner {}", at(10, 10));
+    }
+}

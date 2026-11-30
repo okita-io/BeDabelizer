@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex};
 
 use bedabelizer_core::CancelToken;
 use bedabelizer_core::batch::{BatchControl, BatchRequest, run_batch_with};
+use bedabelizer_core::components;
 use bedabelizer_core::control::{ControlServer, control_dir};
 use bedabelizer_core::error::{EngineError, ErrorCode};
 use bedabelizer_core::io;
@@ -36,6 +37,12 @@ static PREVIEW: LazyLock<Mutex<Arc<CancelToken>>> =
 /// agent) asks whether the count moved since it last looked.
 static REVISION: LazyLock<(Mutex<u64>, Condvar)> =
     LazyLock::new(|| (Mutex::new(0), Condvar::new()));
+
+/// Component downloads that are running or have run, by component id. Read without the
+/// session lock so the Settings panel can show progress while a preview runs.
+static INSTALLS: LazyLock<
+    Mutex<std::collections::HashMap<&'static str, Arc<components::Install>>>,
+> = LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
 /// The running control socket, when agent control is switched on.
 static CONTROL: Mutex<Option<ControlServer>> = Mutex::new(None);
@@ -143,6 +150,11 @@ pub fn call(request: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or("");
     match (op, parsed.as_ref()) {
+        ("components", _) => return components_status(),
+        ("component_install", Some(value)) => return wrap(component_install(value)),
+        ("component_cancel", Some(value)) => return wrap(component_cancel(value)),
+        ("component_remove", Some(value)) => return wrap(component_remove(value)),
+        ("components_settings", Some(value)) => return wrap(components_settings(value)),
         ("batch_progress", _) => return batch_progress(),
         ("batch_cancel", _) => return batch_cancel(),
         ("batch", Some(value)) => return call_batch(value),
@@ -338,6 +350,123 @@ fn respond(session: &Session, result: Result<Value, EngineError>) -> String {
         }
         Err(err) => fail(err),
     }
+}
+
+fn installs()
+-> std::sync::MutexGuard<'static, std::collections::HashMap<&'static str, Arc<components::Install>>>
+{
+    INSTALLS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn components_status() -> String {
+    let running = installs().clone();
+    let mut status = components::status_json(&|id| {
+        running.get(id.as_str()).map(|install| {
+            json!({
+                "running": install.running.load(Ordering::SeqCst),
+                "done": install.done.load(Ordering::SeqCst),
+                "total": install.total.load(Ordering::SeqCst),
+                "error": install
+                    .error
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+            })
+        })
+    });
+    status["ok"] = json!(true);
+    status.to_string()
+}
+
+fn wrap(result: Result<(), EngineError>) -> String {
+    match result {
+        Ok(()) => components_status(),
+        Err(err) => fail(err),
+    }
+}
+
+fn component_id(value: &Value) -> Result<components::Id, EngineError> {
+    components::Id::parse(value.get("id").and_then(Value::as_str).unwrap_or(""))
+}
+
+/// Start a download on its own thread. The reply comes at once; `components` reports
+/// progress. The license must be accepted in this call or an earlier one.
+fn component_install(value: &Value) -> Result<(), EngineError> {
+    let id = component_id(value)?;
+    let accept = value
+        .get("accept_license")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !accept && !components::choices().accepted.contains(id.as_str()) {
+        return Err(EngineError::new(
+            ErrorCode::Usage,
+            "accept the license to download this component",
+        ));
+    }
+    let mut running = installs();
+    if running
+        .get(id.as_str())
+        .is_some_and(|install| install.running.load(Ordering::SeqCst))
+    {
+        return Ok(());
+    }
+    let install = Arc::new(components::Install::default());
+    install.running.store(true, Ordering::SeqCst);
+    running.insert(id.as_str(), Arc::clone(&install));
+    drop(running);
+    let worker = Arc::clone(&install);
+    std::thread::Builder::new()
+        .name(format!("bedabelizer-install-{}", id.as_str()))
+        .spawn(move || {
+            let result = components::install(id, accept, &worker);
+            if let Err(err) = result {
+                *worker
+                    .error
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(err.message);
+            }
+            worker.running.store(false, Ordering::SeqCst);
+        })
+        .map_err(|err| {
+            install.running.store(false, Ordering::SeqCst);
+            EngineError::new(ErrorCode::Io, err.to_string())
+        })?;
+    Ok(())
+}
+
+fn component_cancel(value: &Value) -> Result<(), EngineError> {
+    let id = component_id(value)?;
+    if let Some(install) = installs().get(id.as_str()) {
+        install.cancel.cancel();
+    }
+    Ok(())
+}
+
+fn component_remove(value: &Value) -> Result<(), EngineError> {
+    let id = component_id(value)?;
+    let mut running = installs();
+    if running
+        .get(id.as_str())
+        .is_some_and(|install| install.running.load(Ordering::SeqCst))
+    {
+        return Err(EngineError::new(
+            ErrorCode::Usage,
+            "this component is still downloading; cancel it first",
+        ));
+    }
+    running.remove(id.as_str());
+    drop(running);
+    components::remove(id)
+}
+
+fn components_settings(value: &Value) -> Result<(), EngineError> {
+    let mut choices = components::choices();
+    if let Some(on) = value.get("coreml").and_then(Value::as_bool) {
+        choices.coreml = on;
+    }
+    components::save_choices(&choices)
 }
 
 fn batch_progress() -> String {
@@ -1520,6 +1649,45 @@ mod tests {
         let nothing = call_json(&mut session, json!({"op": "batch"}));
         assert_eq!(nothing["ok"], false);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_settings_panel_lists_components_and_refuses_an_unaccepted_download() {
+        let status: Value = serde_json::from_str(&call(r#"{"op":"components"}"#)).unwrap();
+        assert_eq!(status["ok"], true, "{status}");
+        let ids: Vec<&str> = status["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["onnxruntime", "birefnet_lite", "birefnet"]);
+        for entry in status["components"].as_array().unwrap() {
+            assert_eq!(entry["license"], "MIT");
+            assert!(
+                entry["license_text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Permission is hereby granted")
+            );
+        }
+        let planned: Vec<&str> = status["planned"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(planned, ["ffmpeg", "imagemagick", "opencv"]);
+
+        let unknown: Value =
+            serde_json::from_str(&call(r#"{"op":"component_install","id":"nope"}"#)).unwrap();
+        assert_eq!(unknown["ok"], false);
+        if status["components"][2]["accepted"] == false {
+            let refused: Value =
+                serde_json::from_str(&call(r#"{"op":"component_install","id":"birefnet"}"#))
+                    .unwrap();
+            assert_eq!(refused["ok"], false, "no download without the license");
+        }
     }
 
     #[test]

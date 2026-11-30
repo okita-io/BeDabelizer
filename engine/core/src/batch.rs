@@ -814,12 +814,11 @@ fn discover(root: &Path, recursive: bool) -> Result<(Vec<Candidate>, Vec<FileRep
                 .file_type()
                 .map_err(|err| EngineError::new(ErrorCode::Io, err.to_string()))?;
             if kind.is_dir() || (kind.is_symlink() && path.is_dir()) {
-                if recursive {
-                    if let Ok(canonical) = path.canonicalize() {
-                        if seen.insert(canonical) {
-                            dirs.push(path);
-                        }
-                    }
+                if recursive
+                    && let Ok(canonical) = path.canonicalize()
+                    && seen.insert(canonical)
+                {
+                    dirs.push(path);
                 }
                 continue;
             }

@@ -6,7 +6,7 @@ members = ["core", "cli", "bridge", "mcp"]
 edition = "2024"
 license = "MIT"
 publish = false
-rust-version = "1.85"
+rust-version = "1.92"
 version = "0.1.0"
 
 [workspace.dependencies]
@@ -17,3 +17,5 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
+# `as_chunks` is newer than most of this code; `chunks_exact(4)` reads as well for RGBA.
+chunks_exact_to_as_chunks = "allow"

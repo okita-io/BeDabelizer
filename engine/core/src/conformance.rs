@@ -32,10 +32,15 @@ pub fn check_registry(registry: &Registry) -> Vec<ConformanceFailure> {
         magick: true,
         ffmpeg: true,
         opencv: true,
+        onnx: true,
     };
     let specs = registry.list(backends);
     let mut failures = spec_failures(&specs);
-    for spec in &specs {
+    // Real inference takes seconds per call, so the template does not run the AI operations.
+    for spec in specs
+        .iter()
+        .filter(|spec| spec.backend != crate::registry::Backend::Onnx)
+    {
         let Some(op) = registry.get(spec.id) else {
             failures.push(failure(spec.id, "spec", "is missing from the registry"));
             continue;

@@ -143,15 +143,15 @@ impl Operation for SelectColor {
             let distance = color_distance(pixel, color, &space);
             data.push(coverage(distance, tolerance, softness));
         }
-        if ctx.bool("contiguous")? {
-            if let Some((x, y)) = point {
-                let core: Vec<bool> = data.iter().map(|value| *value == 255).collect();
-                let seed = nearest(width, height, &core, x, y);
-                let keep = flood(width, height, &core, seed);
-                for (value, on) in data.iter_mut().zip(keep) {
-                    if !on {
-                        *value = 0;
-                    }
+        if ctx.bool("contiguous")?
+            && let Some((x, y)) = point
+        {
+            let core: Vec<bool> = data.iter().map(|value| *value == 255).collect();
+            let seed = nearest(width, height, &core, x, y);
+            let keep = flood(width, height, &core, seed);
+            for (value, on) in data.iter_mut().zip(keep) {
+                if !on {
+                    *value = 0;
                 }
             }
         }

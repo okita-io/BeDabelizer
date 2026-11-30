@@ -48,6 +48,11 @@ enum Command {
     },
     /// List registered operations.
     Ops,
+    /// List, download or remove optional components (ONNX Runtime, BiRefNet models).
+    Components {
+        #[command(subcommand)]
+        action: Option<ComponentAction>,
+    },
     /// Command the BeDabelizer app that is open on this computer.
     ///
     /// The app must have "Allow agents to control this app" switched on.
@@ -58,6 +63,20 @@ enum Command {
         #[command(subcommand)]
         action: AppAction,
     },
+}
+
+#[derive(Subcommand)]
+enum ComponentAction {
+    /// Show each component, its license, and whether it is installed (the default).
+    List,
+    /// Download a component. Prints its license; `--accept-license` agrees to it.
+    Install {
+        id: String,
+        #[arg(long)]
+        accept_license: bool,
+    },
+    /// Delete a downloaded component.
+    Remove { id: String },
 }
 
 #[derive(Subcommand)]
@@ -224,6 +243,9 @@ fn execute() -> bedabelizer_core::Result<ExitCode> {
             }
         }
         Command::App { socket, action } => app_command(socket, action),
+        Command::Components { action } => {
+            components_command(action.unwrap_or(ComponentAction::List))
+        }
         Command::Ops => {
             println!("bedabelizer {}", version());
             for spec in builtin_registry().list(bedabelizer_core::registry::Backends::available()) {
@@ -463,6 +485,86 @@ fn status_code(err: &EngineError) -> u8 {
 
 fn exit_code(err: &EngineError) -> ExitCode {
     ExitCode::from(status_code(err))
+}
+
+fn components_command(action: ComponentAction) -> bedabelizer_core::Result<ExitCode> {
+    use bedabelizer_core::components::{self, Id, Install};
+    match action {
+        ComponentAction::List => {
+            let status = components::status_json(&|_| None);
+            println!("folder\t{}", status["folder"].as_str().unwrap_or(""));
+            for entry in status["components"].as_array().into_iter().flatten() {
+                let state = if entry["installed"] == true {
+                    "installed".to_owned()
+                } else if let Some(reason) = entry["unavailable"].as_str() {
+                    format!("unavailable: {reason}")
+                } else {
+                    format!(
+                        "{} MB to download",
+                        entry["download_bytes"].as_u64().unwrap_or(0) / 1_000_000
+                    )
+                };
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    entry["id"].as_str().unwrap_or(""),
+                    entry["name"].as_str().unwrap_or(""),
+                    entry["license"].as_str().unwrap_or(""),
+                    state
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ComponentAction::Install { id, accept_license } => {
+            let id = Id::parse(&id)?;
+            let accepted = components::choices().accepted.contains(id.as_str());
+            if !accepted && !accept_license {
+                let status = components::status_json(&|_| None);
+                let entry = status["components"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|entry| entry["id"] == id.as_str());
+                if let Some(entry) = entry {
+                    println!("{}\n", entry["license_text"].as_str().unwrap_or(""));
+                }
+                eprintln!("Run again with --accept-license to accept this license and download.");
+                return Ok(ExitCode::from(2));
+            }
+            let progress = std::sync::Arc::new(Install::default());
+            let watcher = {
+                let progress = progress.clone();
+                std::thread::spawn(move || {
+                    use std::sync::atomic::Ordering;
+                    while progress.running.load(Ordering::SeqCst) {
+                        let done = progress.done.load(Ordering::SeqCst);
+                        let total = progress.total.load(Ordering::SeqCst).max(1);
+                        eprint!(
+                            "\r{:>5.1}% of {} MB",
+                            done as f64 * 100.0 / total as f64,
+                            total / 1_000_000
+                        );
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                    eprintln!();
+                })
+            };
+            progress
+                .running
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let result = components::install(id, accept_license, &progress);
+            progress
+                .running
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            let _ = watcher.join();
+            result?;
+            println!("installed {}", id.as_str());
+            Ok(ExitCode::SUCCESS)
+        }
+        ComponentAction::Remove { id } => {
+            components::remove(Id::parse(&id)?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+    }
 }
 
 #[cfg(test)]

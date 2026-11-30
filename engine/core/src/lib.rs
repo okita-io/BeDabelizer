@@ -8,6 +8,7 @@ pub mod cancel;
 #[cfg(test)]
 mod catalog_accept;
 mod color;
+pub mod components;
 mod composite;
 pub mod conformance;
 pub mod control;
@@ -21,6 +22,7 @@ mod geometry;
 pub mod image;
 pub mod io;
 mod metadata;
+mod ml;
 mod opencv_ops;
 pub mod ops;
 pub mod output;
@@ -31,6 +33,7 @@ pub mod registry;
 mod selection;
 pub mod settings;
 pub mod stack;
+mod subject;
 pub mod value;
 
 mod values;

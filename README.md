@@ -98,6 +98,7 @@ The preview on the right shows the open image through the stack, down to the sel
 - **Boxes.** A box setting, such as Rect, Crop or Color from box average, is drawn as an outline with a handle on each corner. Drag the inside to move it and a corner to resize it. It stays inside the picture.
 - **Before and after.** A line that moves pixels around, such as a crop, works on the picture before it. While such a line is selected, the preview shows that picture with the box over it, and **Show result** switches to the line's result.
 - **Found features.** When the selected line finds something (corners, lines, regions, a template), what it found is drawn over the picture in the Features color: a ring per point, a line per line, an outline per box. Nothing is changed until a Mark line draws it into the image.
+- **Compare.** **Compare** lays the picture before the selected line over its result, split by a vertical line: before on the left, after on the right. Drag the line, or click the picture, to move it. It is off for a line that changes the picture's size, such as a crop or resize, which says so instead.
 - **Selections.** When the selected line makes or uses a selection, the selected pixels are tinted red, more strongly where they are more selected. **Show selection** turns the tint off and on.
 - **Eyedropper.** Every color setting in an options dialog has an eyedropper button. It hides the dialog, turns the pointer into an eyedropper with a swatch of the color under it, and a click puts that color into the setting. It picks from the picture as it reaches that line, never from the selection tint. Esc cancels.
 - **Speed.** While you work, the preview is drawn first on a reduced copy and then at full size. Settings measured in pixels are scaled for the reduced copy, so it looks the same. Results are cached per line, so going back to an earlier line is instant.
@@ -169,7 +170,7 @@ Two source files can map to one output name, for example `a.png` and `a.jpg` bot
 
 ## Backends
 
-Operations run on one of four backends. The function picks its backend, not the user.
+Operations run on one of five backends. The function picks its backend, not the user.
 
 | Backend | Availability | Used for |
 | --- | --- | --- |
@@ -177,8 +178,27 @@ Operations run on one of four backends. The function picks its backend, not the 
 | ImageMagick | optional, when `magick` is on `PATH` | operations the native engine does not cover (see the catalog) |
 | ffmpeg | optional, when `ffmpeg` is on `PATH` | extra input and output formats, video stills, LUTs, some filters |
 | OpenCV | optional, when the engine is built with `--features opencv` | ORB keypoints, feature matching, cascade face detection, inpainting, CLAHE, GrabCut |
+| ONNX Runtime | optional, downloaded from Settings with a BiRefNet model | Select subject (AI), Remove background (AI) |
 
 OpenCV is linked into the engine rather than called as a program, so it is chosen when the engine is built (see [Building with OpenCV](#building-with-opencv)). A build without it stays small and needs nothing extra; the Features group's native operations cover edges, thresholds, corners, lines, regions and template matching. The engine checks for the binaries once at startup. Operations whose backend is missing stay out of the `[+]` panel. A stack file that uses one shows that line with `⚠` ("needs ffmpeg") instead of failing to load. Nothing optional is ever required to open the app.
+
+## Settings and downloads
+
+The gear at the top right opens Settings. It lists the optional components the app can download, each with its license, its size and a Download button. Nothing is downloaded until you read and accept the license. Every file is checked against a fixed SHA-256 before it is put in place, and **Remove** deletes it again.
+
+| Component | License | Download | Notes |
+| --- | --- | --- | --- |
+| ONNX Runtime 1.31.1 | MIT | 13 MB (45 MB installed) | Microsoft's engine for running AI models. Only this platform's library is taken from Microsoft's NuGet package. No Intel Mac build in this release. |
+| BiRefNet Lite | MIT | 224 MB | Faster, lighter background-removal model. |
+| BiRefNet | MIT | 973 MB | The model the [Hugging Face demo](https://huggingface.co/spaces/hf-applications/background-removal) uses. |
+
+Components are kept in `~/Library/Application Support/BeDabelizer/components` on macOS, `%LOCALAPPDATA%\BeDabelizer\components` on Windows and `~/.local/share/bedabelizer/components` on Linux, or in `BEDABELIZER_COMPONENTS` when it is set. Downloads use the system `curl`. They keep running when Settings is closed.
+
+**Use the Neural Engine (Core ML)** lets ONNX Runtime use Core ML on macOS. It is off by default: the CPU path always works, and Core ML compiles the model the first time, which can take a long while.
+
+ffmpeg, ImageMagick and OpenCV are listed with their licenses but cannot be downloaded yet. The ffmpeg and ImageMagick operations are not built, and OpenCV is compiled into the engine rather than loaded at run time.
+
+From the command line: `bedabelizer components` lists them, `bedabelizer components install birefnet_lite` prints the license, and adding `--accept-license` downloads it.
 
 **ffmpeg as a format bridge.** When ffmpeg is present, the app uses it to read formats the native engine cannot (for example HEIC, JPEG XL, and frames from video) by converting them to an intermediate image, and to write formats the native engine cannot. Bridged formats then appear in file scans and in Set format. This happens inside the engine and is invisible in the stack.
 
@@ -266,6 +286,10 @@ The catalog below is the target for the first releases. "Variants" are separate 
 | Fill selected | solid color, gradient | `Mask`, `Color` | Selected pixels take the color. |
 | Mask to alpha | | `Mask` | Uses the selection as the alpha channel. |
 | Show selection | overlay, black and white | `Mask` | Debug view of a mask. |
+| Select subject (AI) | model: auto, lite, full | | `Mask` |
+| Remove background (AI) | model: auto, lite, full | | Makes everything but the subject transparent. |
+
+The AI operations run BiRefNet on this computer through ONNX Runtime, downloaded from [Settings](#settings-and-downloads). The model sees the picture at 1024 × 1024 and its soft mask is scaled back to the picture's size, so the reduced preview and the full-size result look the same. Select subject gives the mask to refine with the edits below (Soften, Grow, Sharpen) before Delete selected or Mask to alpha. Auto picks BiRefNet on a computer with 16 GB of memory or more and BiRefNet Lite otherwise. Measured on an Apple silicon Mac with 24 GB, on the CPU, for one image including loading the model: BiRefNet Lite about 9 seconds and 4.3 GB of memory at peak, BiRefNet about 13 seconds and 5.2 GB. The model stays loaded while it is in use and is let go after a minute without use.
 
 Mask edit notes:
 
@@ -527,6 +551,7 @@ BeDabelizer/
 │   │   ├── ops.rs, geometry.rs, warp.rs, values.rs, selection.rs,
 │   │   │   color.rs, filters.rs, features.rs, composite.rs, metadata.rs, flow.rs
 │   │   ├── opencv_ops.rs              operations that need OpenCV (`--features opencv`)
+│   │   ├── components.rs, ml.rs, subject.rs   downloads, ONNX Runtime, background removal
 │   │   │                              the operations, by group
 │   │   ├── control.rs                 the socket that lets other programs drive the app
 │   │   └── conformance.rs, verify.rs  checks every operation must pass
@@ -538,6 +563,8 @@ BeDabelizer/
     │   ├── home.dart            stack, catalog, options, preview, batch bar
     │   ├── eyedropper.dart      eyedropper, point markers, box outlines
     │   ├── marks.dart           drawing what a find line found
+    │   ├── compare.dart         the before and after reveal
+    │   ├── settings_panel.dart  Settings: component downloads and licenses
     │   ├── category_style.dart  group icons and colors
     │   └── engine.dart          calls into the engine library
     └── test/                widget and end-to-end tests against the real engine
@@ -547,7 +574,7 @@ BeDabelizer/
 
 Development uses two toolchains. Rust builds the engine. Flutter builds the desktop window and loads the engine as a library.
 
-You need Rust 1.85 or newer (`rust-toolchain.toml` selects stable, plus clippy and rustfmt) and Flutter with Dart 3.14 or newer. On macOS you also need Xcode. ImageMagick (`magick`) and ffmpeg are optional. When they are on `PATH`, their operations appear in the catalog.
+You need Rust 1.92 or newer (`rust-toolchain.toml` selects stable, plus clippy and rustfmt) and Flutter with Dart 3.14 or newer. On macOS you also need Xcode. ImageMagick (`magick`) and ffmpeg are optional. When they are on `PATH`, their operations appear in the catalog.
 
 ### Desktop app
 
@@ -581,7 +608,7 @@ The `opencv` crate finds OpenCV through `pkg-config` or `OPENCV_LINK_LIBS`, `OPE
 cargo run --manifest-path engine/Cargo.toml -p bedabelizer-cli -- run --stack stack.bdstack --in in/ --out out/
 ```
 
-`bedabelizer check --stack stack.bdstack` prints alerts. `bedabelizer ops` lists operations. `bedabelizer app ...` drives an open window once "Allow agents to control this app" is on (see [docs/AGENTS.md](docs/AGENTS.md)).
+`bedabelizer check --stack stack.bdstack` prints alerts. `bedabelizer ops` lists operations. `bedabelizer components` lists and downloads optional components. `bedabelizer app ...` drives an open window once "Allow agents to control this app" is on (see [docs/AGENTS.md](docs/AGENTS.md)).
 
 ### Checks
 
@@ -604,6 +631,7 @@ Built and tested:
 - **Engine.** The stack model, typed data flow, alerts, undo, the per-line preview cache with reduced proxies and cancellation, folder, file and dropped-set runs, and `.bdstack` files. 215 native operations across all ten groups, and 6 OpenCV operations behind a build flag. PNG, JPEG, WebP (lossless), GIF, BMP, TIFF, TGA, ICO, QOI, PNM, OpenEXR and Radiance HDR, with EXIF orientation, EXIF and ICC kept on PNG, JPEG and WebP, and 16-bit kept through operations that only move pixels.
 - **Window** (macOS tested; Windows and Linux build from the same code). The stack with group icons, the catalog, options dialogs, the preview with drag and drop, folder browsing, dragged points and boxes, the selection tint and the eyedropper, and the batch bar with progress and cancel.
 - **Command line.** `bedabelizer run`, `check`, `ops`, and `bedabelizer app` to drive an open window.
+- **Settings and downloads.** ONNX Runtime and the BiRefNet models download from Settings after their licenses are accepted, and enable Select subject and Remove background. Core ML was not tested (it does not finish compiling in the sandbox this was built in); the CPU path was.
 - **Agents.** `bedabelizer-mcp`, an MCP server with 16 tools, and a control socket in the window (see [Agents](#agents)).
 
 Not built yet:

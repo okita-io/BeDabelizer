@@ -1,0 +1,324 @@
+import 'dart:async';
+
+import 'package:bedabelizer/engine.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Settings: optional components to download, each behind its license, and how the
+/// background-removal model runs.
+///
+/// Nothing is downloaded until the user reads and accepts the component's license. The
+/// engine does the downloading and checks every file against a pinned checksum.
+class SettingsDialog extends StatefulWidget {
+  const SettingsDialog({required this.engine, super.key});
+
+  final Engine engine;
+
+  @override
+  State<SettingsDialog> createState() => _SettingsDialogState();
+}
+
+class _SettingsDialogState extends State<SettingsDialog> {
+  Map<String, dynamic>? _status;
+  String? _error;
+  Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  List<Map<String, dynamic>> _list(Object? value) => [
+    if (value is List)
+      for (final item in value)
+        if (item is Map<String, dynamic>) item,
+  ];
+
+  bool get _downloading =>
+      _list(_status?['components'])
+          .any((c) => (c['progress'] as Map?)?['running'] == true);
+
+  Future<void> _apply(Map<String, dynamic> reply) async {
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      if (reply['ok'] == true) {
+        _status = reply;
+        _error = null;
+      } else {
+        _error = reply['message'] as String? ?? 'The engine call failed.';
+      }
+    });
+    _poll?.cancel();
+    if (_downloading) {
+      _poll = Timer(
+        const Duration(milliseconds: 400),
+        () => unawaited(_load()),
+      );
+    }
+  }
+
+  Future<void> _load() async =>
+      _apply(await widget.engine.call({'op': 'components'}));
+
+  Future<void> _install(Map<String, dynamic> component) async {
+    var accept = component['accepted'] == true;
+    if (!accept) {
+      accept = await _showLicense(component, asking: true) ?? false;
+      if (!accept) {
+        return;
+      }
+    }
+    await _apply(
+      await widget.engine.call({
+        'op': 'component_install',
+        'id': component['id'],
+        'accept_license': true,
+      }),
+    );
+  }
+
+  Future<bool?> _showLicense(
+    Map<String, dynamic> component, {
+    required bool asking,
+  }) {
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('${component['name']} · ${component['license']} license'),
+        content: SizedBox(
+          width: 560,
+          height: 360,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              component['license_text'] as String? ?? '',
+              key: const Key('license-text'),
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(asking ? 'Cancel' : 'Close'),
+          ),
+          if (asking)
+            FilledButton(
+              key: const Key('accept-license'),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(
+                'Accept and download ${_megabytes(component['download_bytes'])}',
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  String _megabytes(Object? bytes) {
+    final value = bytes is num ? bytes / 1e6 : 0;
+    return value >= 1000
+        ? '${(value / 1000).toStringAsFixed(1)} GB'
+        : '${value.round()} MB';
+  }
+
+  Widget _component(Map<String, dynamic> component) {
+    final id = component['id'] as String;
+    final progress = component['progress'] as Map?;
+    final running = progress?['running'] == true;
+    final failed = progress?['error'] as String?;
+    final installed = component['installed'] == true;
+    final unavailable = component['unavailable'] as String?;
+    Widget action;
+    if (running) {
+      action = TextButton(
+        key: Key('cancel-$id'),
+        onPressed: () async => _apply(
+          await widget.engine.call({'op': 'component_cancel', 'id': id}),
+        ),
+        child: const Text('Cancel'),
+      );
+    } else if (installed) {
+      action = OutlinedButton(
+        key: Key('remove-$id'),
+        onPressed: () async => _apply(
+          await widget.engine.call({'op': 'component_remove', 'id': id}),
+        ),
+        child: const Text('Remove'),
+      );
+    } else {
+      action = FilledButton.tonal(
+        key: Key('download-$id'),
+        onPressed: unavailable == null ? () => _install(component) : null,
+        child: Text('Download ${_megabytes(component['download_bytes'])}'),
+      );
+    }
+    final done = (progress?['done'] as num?)?.toDouble() ?? 0;
+    final total = (progress?['total'] as num?)?.toDouble() ?? 0;
+    return Padding(
+      key: Key('component-$id'),
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                installed ? Icons.check_circle : Icons.download_outlined,
+                size: 18,
+                color: installed ? Colors.green : null,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  component['name'] as String? ?? id,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton(
+                key: Key('license-$id'),
+                onPressed: () => _showLicense(component, asking: false),
+                child: Text('${component['license']} license'),
+              ),
+              const SizedBox(width: 8),
+              action,
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 26),
+            child: Text(
+              [
+                component['description'] as String? ?? '',
+                if (installed) 'Uses ${_megabytes(component['disk_bytes'])}.',
+                ?unavailable,
+              ].join(' '),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          if (running)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(26, 6, 0, 0),
+              child: LinearProgressIndicator(
+                key: Key('progress-$id'),
+                value: total > 0 ? (done / total).clamp(0.0, 1.0) : null,
+              ),
+            ),
+          if (failed != null && !running && !installed)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(26, 4, 0, 0),
+              child: Text(
+                failed,
+                key: Key('error-$id'),
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _planned(Map<String, dynamic> tool) {
+    return ListTile(
+      key: Key('planned-${tool['id']}'),
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.schedule, size: 18),
+      title: Text('${tool['name']} · ${tool['license']}'),
+      subtitle: Text(tool['reason'] as String? ?? ''),
+      trailing: const FilledButton.tonal(
+        onPressed: null,
+        child: Text('Not available yet'),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = _status;
+    final theme = Theme.of(context);
+    final memory = (status?['memory_bytes'] as num?)?.toDouble();
+    return AlertDialog(
+      title: const Text('Settings'),
+      content: SizedBox(
+        width: 680,
+        child: status == null
+            ? Center(
+                child: _error == null
+                    ? const CircularProgressIndicator()
+                    : Text(_error!),
+              )
+            : SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Optional components',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Nothing is downloaded until you accept its license. Files are checked against a fixed checksum and kept in ${status['folder']}.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          _error!,
+                          key: const Key('settings-error'),
+                          style: TextStyle(color: theme.colorScheme.error),
+                        ),
+                      ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Background removal',
+                      style: theme.textTheme.titleSmall,
+                    ),
+                    Text(
+                      'Adds Select subject (AI) and Remove background (AI) to the Selection group. They run on this computer and need ONNX Runtime and at least one model.'
+                      '${memory == null ? '' : ' This computer has ${(memory / (1 << 30)).round()} GB of memory; Auto uses BiRefNet from 16 GB and BiRefNet Lite below that.'}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    for (final component in _list(status['components']))
+                      _component(component),
+                    if (status['coreml_supported'] == true)
+                      SwitchListTile(
+                        key: const Key('coreml'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Use the Neural Engine (Core ML)'),
+                        subtitle: const Text(
+                          'Can be much faster on Apple silicon. The first run compiles the model, which takes a while. Off runs on the CPU, which always works.',
+                        ),
+                        value: status['coreml'] == true,
+                        onChanged: (on) async => _apply(
+                          await widget.engine.call({
+                            'op': 'components_settings',
+                            'coreml': on,
+                          }),
+                        ),
+                      ),
+                    const Divider(height: 24),
+                    Text('Other tools', style: theme.textTheme.titleSmall),
+                    for (final tool in _list(status['planned'])) _planned(tool),
+                  ],
+                ),
+              ),
+      ),
+      actions: [
+        TextButton(
+          key: const Key('settings-done'),
+          onPressed: () => Navigator.pop(context),
+          child: Text(_downloading ? 'Close (downloads continue)' : 'Done'),
+        ),
+      ],
+    );
+  }
+}

@@ -25,6 +25,8 @@ pub enum Backend {
     Magick,
     Ffmpeg,
     OpenCv,
+    /// ONNX Runtime and a model, downloaded from Settings.
+    Onnx,
 }
 
 /// Which optional tools were found. Native is always available.
@@ -34,6 +36,7 @@ pub struct Backends {
     pub magick: bool,
     pub ffmpeg: bool,
     pub opencv: bool,
+    pub onnx: bool,
 }
 
 impl Backends {
@@ -44,6 +47,7 @@ impl Backends {
             magick: false,
             ffmpeg: false,
             opencv: false,
+            onnx: false,
         }
     }
 
@@ -53,6 +57,7 @@ impl Backends {
     pub fn available() -> Self {
         Self {
             opencv: cfg!(feature = "opencv"),
+            onnx: crate::ml::ready(),
             ..Self::native_only()
         }
     }
@@ -64,6 +69,7 @@ impl Backends {
             Backend::Magick => self.magick,
             Backend::Ffmpeg => self.ffmpeg,
             Backend::OpenCv => self.opencv,
+            Backend::Onnx => self.onnx,
         }
     }
 }

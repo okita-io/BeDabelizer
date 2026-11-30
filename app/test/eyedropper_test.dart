@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:bedabelizer/compare.dart';
 import 'package:bedabelizer/engine.dart';
 import 'package:bedabelizer/eyedropper.dart';
 import 'package:bedabelizer/main.dart';
@@ -793,6 +794,118 @@ void main() {
     // The dark half is the one region found.
     expect(marks.boxes, [const Rect.fromLTWH(0, 0, 20, 20)]);
     expect(marks.points, isEmpty);
+    await engine.call({'op': 'new'});
+    root.deleteSync(recursive: true);
+  });
+
+  testWidgets(
+    'compare slides between the picture before the selected line and its result',
+    (tester) async {
+      final engine = FfiEngine(background: false);
+      await engine.call({'op': 'new'});
+      await engine.call({'op': 'close_image'});
+      final root = Directory.systemTemp.createTempSync('bedabelizer-compare-');
+      final image = File('${root.path}/c.png')
+        ..writeAsBytesSync(
+          _pngRgba(40, 20, [
+            for (var i = 0; i < 800; i++) ...[200, 40, 40, 255],
+          ]),
+        );
+      tester.view.physicalSize = const Size(1100, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        BeDabelizerApp(engine: FfiEngine(background: false)),
+      );
+      await _until(tester, find.text('Add an operation to start.'));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Image path'),
+        image.path,
+      );
+      await _until(tester, find.textContaining('40×20'));
+      await _add(tester, 'invert (color', 'Invert (color only)');
+      await _until(tester, find.byKey(const Key('compare')));
+      expect(find.byKey(const Key('compare-view')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('compare')));
+      await _until(tester, find.byKey(const Key('compare-view')));
+      await tester.pump(const Duration(milliseconds: 400));
+      final before = decodePng(
+        (tester.widget<Image>(find.byKey(const Key('compare-before'))).image
+                as MemoryImage)
+            .bytes,
+      )!;
+      final after = decodePng(
+        (tester.widget<Image>(find.byKey(const Key('compare-after'))).image
+                as MemoryImage)
+            .bytes,
+      )!;
+      expect(before.colorAt(5, 5), const Color(0xffc82828), reason: 'original');
+      expect(after.colorAt(5, 5), const Color(0xff37d7d7), reason: 'inverted');
+
+      CompareView view() =>
+          tester.widget<CompareView>(find.byKey(const Key('compare-view')));
+      expect(view().split, 0.5);
+      // Drag the line most of the way right.
+      final rect = tester.getRect(find.byKey(const Key('compare-view')));
+      final line = tester.getCenter(find.byKey(const Key('compare-line')));
+      final drag = await tester.startGesture(
+        line,
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveTo(Offset(rect.left + rect.width * 0.75, line.dy));
+      await drag.up();
+      await tester.pump();
+      expect(view().split, closeTo(0.75, 0.02));
+      // A click elsewhere moves it there.
+      await tester.tapAt(Offset(rect.left + rect.width * 0.2, rect.center.dy));
+      await tester.pump();
+      expect(view().split, closeTo(0.2, 0.02));
+
+      await tester.tap(find.byKey(const Key('compare')));
+      await _until(
+        tester,
+        find.byKey(const Key('compare-view')),
+        present: false,
+      );
+      await engine.call({'op': 'new'});
+      root.deleteSync(recursive: true);
+    },
+  );
+
+  testWidgets('compare explains itself on a line that changes the size', (
+    tester,
+  ) async {
+    final engine = FfiEngine(background: false);
+    await engine.call({'op': 'new'});
+    await engine.call({'op': 'close_image'});
+    final root = Directory.systemTemp.createTempSync('bedabelizer-compare2-');
+    final image = File('${root.path}/c.png')
+      ..writeAsBytesSync(
+        _pngRgba(40, 20, [
+          for (var i = 0; i < 800; i++) ...[90, 90, 90, 255],
+        ]),
+      );
+    tester.view.physicalSize = const Size(1100, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      BeDabelizerApp(engine: FfiEngine(background: false)),
+    );
+    await _until(tester, find.text('Add an operation to start.'));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Image path'),
+      image.path,
+    );
+    await _until(tester, find.textContaining('40×20'));
+    await _add(tester, 'aspect ratio', 'Crop (aspect ratio)');
+    await _until(tester, find.byKey(const Key('compare')));
+    await tester.tap(find.byKey(const Key('compare')));
+    await _until(tester, find.byKey(const Key('compare-note')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const Key('compare-view')), findsNothing);
     await engine.call({'op': 'new'});
     root.deleteSync(recursive: true);
   });

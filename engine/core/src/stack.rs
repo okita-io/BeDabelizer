@@ -345,21 +345,17 @@ impl Stack {
                 alerts.push(Alert::new(&line.id, index, err.code, err.message));
             }
             for param in &spec.params {
-                if let crate::params::ParamType::Path { .. } = &param.ty {
-                    if let Some(path) = line.params.get(param.key).and_then(|value| value.as_str())
-                    {
-                        if !path.is_empty() && !std::path::Path::new(path).exists() {
-                            alerts.push(Alert::new(
-                                &line.id,
-                                index,
-                                ErrorCode::FileMissing,
-                                format!(
-                                    "parameter \"{}\" file \"{path}\" does not exist",
-                                    param.key
-                                ),
-                            ));
-                        }
-                    }
+                if let crate::params::ParamType::Path { .. } = &param.ty
+                    && let Some(path) = line.params.get(param.key).and_then(|value| value.as_str())
+                    && !path.is_empty()
+                    && !std::path::Path::new(path).exists()
+                {
+                    alerts.push(Alert::new(
+                        &line.id,
+                        index,
+                        ErrorCode::FileMissing,
+                        format!("parameter \"{}\" file \"{path}\" does not exist", param.key),
+                    ));
                 }
             }
             for slot in &spec.inputs {
@@ -493,6 +489,9 @@ fn backend_name(backend: crate::registry::Backend) -> &'static str {
         crate::registry::Backend::Magick => "ImageMagick",
         crate::registry::Backend::Ffmpeg => "ffmpeg",
         crate::registry::Backend::OpenCv => "OpenCV (build the engine with --features opencv)",
+        crate::registry::Backend::Onnx => {
+            "background removal (download it in Settings, Components)"
+        }
     }
 }
 

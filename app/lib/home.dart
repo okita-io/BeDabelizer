@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bedabelizer/category_style.dart';
+import 'package:bedabelizer/compare.dart';
 import 'package:bedabelizer/engine.dart';
 import 'package:bedabelizer/eyedropper.dart';
 import 'package:bedabelizer/marks.dart';
+import 'package:bedabelizer/settings_panel.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -45,6 +47,14 @@ class _HomePageState extends State<HomePage> {
   // Tint the shown line's selection red, and whether the shown line has one.
   bool _showSelection = true;
   bool _hasSelection = false;
+  // Before and after reveal: the picture before the selected line, left of a line the
+  // user slides, over the line's result.
+  bool _compare = false;
+  Uint8List? _before;
+  double _split = 0.5;
+  bool _splitDragging = false;
+  // Why the reveal cannot be shown for the selected line, when it cannot.
+  String? _compareNote;
   final GlobalKey _pictureKey = GlobalKey(debugLabel: 'picture');
   String? _previewLabel;
   String? _banner;
@@ -89,6 +99,18 @@ class _HomePageState extends State<HomePage> {
   List<Map<String, dynamic>> get _alerts => _maps(_state['alerts']);
 
   int? get _selection => (_state['selection'] as num?)?.toInt();
+
+  /// Settings and component downloads. A download can add operations to the catalog and
+  /// clear alerts, so the catalog and preview are read again afterwards.
+  Future<void> _openSettings() async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => SettingsDialog(engine: widget.engine),
+    );
+    if (mounted) {
+      await _refresh();
+    }
+  }
 
   Future<void> _refresh() async {
     final catalog = await _call({'op': 'catalog'});
@@ -198,9 +220,58 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     _applyPreview(preview, input: input);
+    await _loadBefore(seq, preview['proxy'] == true ? 'proxy' : 'full');
     if (preview['proxy'] == true || input != _wantsInputView()) {
       unawaited(_settleFull(seq));
     }
+  }
+
+  /// Whether the reveal applies now: it is on, a line is selected, and the preview shows
+  /// that line's result rather than the picture before it.
+  bool get _compareWanted =>
+      _compare &&
+      !_previewIsInput &&
+      _selection != null &&
+      _selection! < _lines.length;
+
+  /// Fetch the picture before the selected line for the reveal, at the same quality as
+  /// the result on show so the two match pixel for pixel.
+  Future<void> _loadBefore(int seq, String quality) async {
+    if (!_compareWanted) {
+      if (_before != null || _compareNote != null) {
+        setState(() {
+          _before = null;
+          _compareNote = null;
+        });
+      }
+      return;
+    }
+    final index = _selection!;
+    final response = await _call({
+      'op': 'preview',
+      'quality': quality,
+      'through': index > 0 ? index - 1 : 'source',
+      // The before side is the picture itself, without a selection tint.
+      'show_selection': false,
+    });
+    if (seq != _previewSeq || !mounted) {
+      return;
+    }
+    final preview = response?['preview'];
+    final png = preview is Map<String, dynamic> ? preview['png'] : null;
+    if (png is! String) {
+      setState(() => _before = null);
+      return;
+    }
+    final sameSize =
+        preview['width'] == _previewSize?.width.round() &&
+        preview['height'] == _previewSize?.height.round() &&
+        (preview['line_width'] as num?)?.round() == _lineSize?.width.round() &&
+        (preview['line_height'] as num?)?.round() == _lineSize?.height.round();
+    setState(() {
+      _before = sameSize ? base64Decode(png) : null;
+      _compareNote = sameSize ? null : 'This line changes the picture\'s size, so before and after cannot be laid over each other.';
+    });
   }
 
   /// Replace a proxy preview with the full-resolution one after a short pause. Any new
@@ -218,6 +289,7 @@ class _HomePageState extends State<HomePage> {
     final preview = response?['preview'];
     if (preview is Map<String, dynamic>) {
       _applyPreview(preview, input: input);
+      await _loadBefore(seq, 'full');
     }
   }
 
@@ -829,6 +901,12 @@ class _HomePageState extends State<HomePage> {
                 tooltip: 'Redo',
                 onPressed: _busy ? null : () => _mutate({'op': 'redo'}),
                 icon: const Icon(Icons.redo),
+              ),
+              IconButton(
+                key: const Key('settings'),
+                tooltip: 'Settings and downloads',
+                onPressed: _openSettings,
+                icon: const Icon(Icons.settings_outlined),
               ),
             ],
           ),
@@ -1519,6 +1597,23 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  bool get _comparing => _compareWanted && _before != null;
+
+  /// The picture itself: the line's result, or the before and after reveal.
+  Widget _picture() {
+    if (!_comparing) {
+      return Image.memory(_preview!, fit: BoxFit.fill, gaplessPlayback: true);
+    }
+    return CompareView(
+      key: const Key('compare-view'),
+      before: _before!,
+      after: _preview!,
+      split: _split,
+      onSplit: (value) => setState(() => _split = value),
+      onDragging: (on) => setState(() => _splitDragging = on),
+    );
+  }
+
   /// The preview picture, with a marker on each point the selected line uses.
   Widget _previewWithMarkers() {
     final shown = _previewSize;
@@ -1532,7 +1627,22 @@ class _HomePageState extends State<HomePage> {
         shown.isEmpty ||
         line.isEmpty ||
         (points.isEmpty && boxes.isEmpty && marks.isEmpty)) {
-      return Center(child: Image.memory(_preview!, gaplessPlayback: true));
+      if (!_comparing || shown == null || shown.isEmpty) {
+        return Center(child: Image.memory(_preview!, gaplessPlayback: true));
+      }
+      // The picture at its own size, or smaller to fit, as a plain image would be.
+      return Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: shown.width,
+            maxHeight: shown.height,
+          ),
+          child: AspectRatio(
+            aspectRatio: shown.width / shown.height,
+            child: _picture(),
+          ),
+        ),
+      );
     }
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1558,14 +1668,7 @@ class _HomePageState extends State<HomePage> {
                   top: margin,
                   width: size.width,
                   height: size.height,
-                  child: SizedBox(
-                    key: _pictureKey,
-                    child: Image.memory(
-                      _preview!,
-                      fit: BoxFit.fill,
-                      gaplessPlayback: true,
-                    ),
-                  ),
+                  child: SizedBox(key: _pictureKey, child: _picture()),
                 ),
                 if (!marks.isEmpty)
                   Positioned(
@@ -1703,6 +1806,27 @@ class _HomePageState extends State<HomePage> {
                           },
                         ),
                       ),
+                    if (_selection != null && !_previewIsInput)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: FilterChip(
+                          key: const Key('compare'),
+                          avatar: const Icon(Icons.compare, size: 16),
+                          label: const Text('Compare'),
+                          tooltip: _compareNote ?? 'Slide a line across the picture to see it before and after the selected line',
+                          selected: _compare,
+                          onSelected: (on) {
+                            setState(() {
+                              _compare = on;
+                              if (!on) {
+                                _before = null;
+                                _compareNote = null;
+                              }
+                            });
+                            unawaited(_loadPreview());
+                          },
+                        ),
+                      ),
                     if (_wantsInputView() ||
                         _showResult && _selectedLineMovesPixels())
                       FilterChip(
@@ -1718,12 +1842,22 @@ class _HomePageState extends State<HomePage> {
                   ],
                 ),
               ),
+            if (_compareWanted && _compareNote != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                child: Text(
+                  _compareNote!,
+                  key: const Key('compare-note'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
             Expanded(
               child: InteractiveViewer(
                 minScale: 0.2,
                 maxScale: 16,
                 // Dragging a marker or a box moves it, not the view.
-                panEnabled: _markerDrag == null && _boxDrag == null,
+                panEnabled:
+                    _markerDrag == null && _boxDrag == null && !_splitDragging,
                 child: _previewWithMarkers(),
               ),
             ),

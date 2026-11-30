@@ -565,12 +565,12 @@ fn curve_points(ctx: &Ctx<'_>) -> Vec<(f64, f64)> {
     };
     let mut parsed = Vec::new();
     for point in points {
-        if let serde_json::Value::Array(pair) = point {
-            if pair.len() == 2 {
-                let x = pair[0].as_f64().unwrap_or(0.0);
-                let y = pair[1].as_f64().unwrap_or(0.0);
-                parsed.push((x, y.clamp(0.0, 1.0)));
-            }
+        if let serde_json::Value::Array(pair) = point
+            && pair.len() == 2
+        {
+            let x = pair[0].as_f64().unwrap_or(0.0);
+            let y = pair[1].as_f64().unwrap_or(0.0);
+            parsed.push((x, y.clamp(0.0, 1.0)));
         }
     }
     if parsed.len() < 2 {

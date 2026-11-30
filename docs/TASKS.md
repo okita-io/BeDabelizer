@@ -23,7 +23,7 @@ Parallel work: after M1, M2, M4 and M5 can proceed in parallel, as can the UI tr
 | M3 Pipeline | T-3.1 to T-3.5 | todo |
 | M4 Image I/O and output | T-4.1 to T-4.7 | todo |
 | M5 Native operations | T-5.10 done; T-5.1 doing; T-5.2 doing (text still open); T-5.3 doing; T-5.4 doing; T-5.5 doing; T-5.6 doing; T-5.7 doing; T-5.8 doing; T-5.9 todo; T-5.11 done | doing |
-| M6 Optional backends | T-6.1 to T-6.5 todo; T-6.6 written, untested | todo |
+| M6 Optional backends | T-6.1 to T-6.5 todo; T-6.6 written, untested; T-6.7 done | todo |
 | M7 Batch | T-7.1 to T-7.6 | todo |
 | M8 Command line | T-8.1 to T-8.2 | todo |
 | M9 Bridge | T-9.1 to T-9.2 | todo |
@@ -442,6 +442,13 @@ All of these accept the optional `Mask` input and pass the "no mask" and "half m
 - **Do**: `cv_orb_keypoints`, `cv_match_features`, `cv_detect_faces`, `cv_inpaint`, `cv_clahe`, `cv_grabcut`, all with backend `opencv`.
 - **Accept**: Without the feature, the ops are hidden from the catalog and a stack that uses one alerts `E_BACKEND_MISSING` with a message naming `--features opencv` (tested). With it, each finds or changes what its name says on a fixture, and passes the conformance template.
 - **Tests**: Unit without the feature. Int in a CI job with OpenCV installed (not set up yet).
+
+### T-6.7 Downloadable components and background removal
+- **Needs**: T-5.3
+- **Status**: done (CPU path). Core ML untested.
+- **Do**: A Settings panel lists optional components with license, size and Download or Remove. ONNX Runtime 1.31.1 (this platform's library, taken from Microsoft's NuGet package with HTTP ranges) and the BiRefNet Lite and BiRefNet ONNX models (pinned Hugging Face revisions). `select_subject` and `remove_background` (backend `onnx`) run BiRefNet at 1024 × 1024 and scale the mask back. `bedabelizer components` does the same from the command line.
+- **Accept**: Nothing downloads without license acceptance (tested in core, bridge and app). Every file matches its pinned SHA-256 or is not installed. A remote zip entry is found and inflated from ranges (tested on a built zip). Without the components the AI operations are hidden and alert. With them, a dark square on white is the subject (opt-in test, `BEDABELIZER_TEST_MODELS`), and a batch writes a cut-out PNG.
+- **Tests**: Unit and widget tests without downloads. Opt-in model test.
 
 ---
 
