@@ -49,6 +49,8 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     crate::selection::register(&mut ops);
     crate::color::register(&mut ops);
     crate::filters::register(&mut ops);
+    crate::features::register(&mut ops);
+    crate::opencv_ops::register(&mut ops);
     crate::composite::register(&mut ops);
     crate::metadata::register(&mut ops);
     crate::flow::register(&mut ops);
@@ -179,6 +181,42 @@ impl Anchor {
         };
         (along(width, x), along(height, y))
     }
+
+    /// The fixed point of a scale, in continuous pixel coordinates: a canvas edge, corner
+    /// or exact middle, so an even size scales evenly on both sides.
+    pub(crate) fn point(self, width: u32, height: u32) -> (f64, f64) {
+        let along = |edge: u32, place: Place| match place {
+            Place::Start => 0.0,
+            Place::Middle => f64::from(edge) / 2.0,
+            Place::End => f64::from(edge),
+        };
+        let (x, y) = match self {
+            Self::TopLeft => (Place::Start, Place::Start),
+            Self::Top => (Place::Middle, Place::Start),
+            Self::TopRight => (Place::End, Place::Start),
+            Self::Left => (Place::Start, Place::Middle),
+            Self::Center => (Place::Middle, Place::Middle),
+            Self::Right => (Place::End, Place::Middle),
+            Self::BottomLeft => (Place::Start, Place::End),
+            Self::Bottom => (Place::Middle, Place::End),
+            Self::BottomRight => (Place::End, Place::End),
+        };
+        (along(width, x), along(height, y))
+    }
+}
+
+/// Nearest-neighbor source index for output pixel `out` when scaling by `factor`
+/// (100 / percent) around the continuous point `anchor`, along a side of `len` pixels.
+/// The output pixel's center is mapped back. A center that lands exactly on a pixel
+/// boundary takes the pixel nearer the anchor, so the result is mirror-symmetric around
+/// a middle anchor. `None` when the source falls outside the picture.
+pub(crate) fn scale_source(out: u32, anchor: f64, factor: f64, len: u32) -> Option<u32> {
+    let at = anchor + (f64::from(out) + 0.5 - anchor) * factor;
+    let mut index = at.floor();
+    if index == at && at > anchor {
+        index -= 1.0;
+    }
+    (index >= 0.0 && index < f64::from(len)).then_some(index as u32)
 }
 
 enum Place {
@@ -689,20 +727,14 @@ impl Operation for Scale {
             return Err(EngineError::param("percent", "must be greater than zero"));
         }
         let (width, height) = (ctx.image.width(), ctx.image.height());
-        let (ax, ay) = self.0.pixel(width, height);
+        let (ax, ay) = self.0.point(width, height);
         // Nearest sample. At 100 percent every destination pixel reads itself.
         let factor = 100.0 / percent;
         *ctx.image = ctx.image.remap(width, height, |x, y| {
-            let sx = (ax as f64 + (f64::from(x) - ax as f64) * factor).round() as i64;
-            let sy = (ay as f64 + (f64::from(y) - ay as f64) * factor).round() as i64;
-            if sx >= 0 && sy >= 0 && sx < i64::from(width) && sy < i64::from(height) {
-                Some((
-                    u32::try_from(sx).unwrap_or(0),
-                    u32::try_from(sy).unwrap_or(0),
-                ))
-            } else {
-                None
-            }
+            Some((
+                scale_source(x, ax, factor, width)?,
+                scale_source(y, ay, factor, height)?,
+            ))
         });
         Ok(())
     }
@@ -1233,13 +1265,22 @@ mod tests {
         assert_eq!(shrunk.pixel(0, 0), [1, 0, 0, 255]);
         assert_eq!(shrunk.pixel(2, 0), [0, 0, 0, 0]);
 
-        let zoomed = run(image, |stack| {
+        let zoomed = run(image.clone(), |stack| {
             let mut params = Params::new();
             params.insert("percent", json!(200));
             stack.insert_below("scale_l", params);
         });
-        assert_eq!(zoomed.pixel(0, 0), [1, 0, 0, 255]);
-        assert_eq!(zoomed.pixel(3, 0), [3, 0, 0, 255]);
+        // Every source pixel becomes two, the first one included.
+        let row: Vec<u8> = (0..4).map(|x| zoomed.pixel(x, 0)[0]).collect();
+        assert_eq!(row, vec![1, 1, 2, 2]);
+        // An even canvas scales evenly around its exact middle.
+        let centered = run(image.clone(), |stack| {
+            let mut params = Params::new();
+            params.insert("percent", json!(200));
+            stack.insert_below("scale_c", params);
+        });
+        let row: Vec<u8> = (0..4).map(|x| centered.pixel(x, 0)[0]).collect();
+        assert_eq!(row, vec![2, 2, 3, 3]);
 
         let mut wide = [0, 0, 0, 255].repeat(15);
         let at = (5 + 2) * 4;

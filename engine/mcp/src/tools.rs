@@ -91,7 +91,7 @@ pub fn definitions() -> Vec<Value> {
             "list_operations",
             "List the operations a stack can contain. Filter by category or by words in the name. Each entry says what it needs and what it produces.",
             &json!({
-                "category": { "type": "string", "description": "Geometry, Values, Selection, Color and tone, Filters, Compositing, Metadata, Flow or Output." },
+                "category": { "type": "string", "description": "Geometry, Values, Selection, Color and tone, Filters, Features, Compositing, Metadata, Flow or Output." },
                 "search": { "type": "string", "description": "Words to look for in the id or name." },
                 "detail": { "type": "boolean", "description": "Include every parameter. Default false." }
             }),

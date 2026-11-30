@@ -80,6 +80,7 @@ pub fn category_name(category: Category) -> &'static str {
         Category::Selection => "Selection",
         Category::ColorTone => "Color and tone",
         Category::Filters => "Filters",
+        Category::Features => "Features",
         Category::Compositing => "Compositing",
         Category::Metadata => "Metadata",
         Category::Flow => "Flow",
@@ -92,6 +93,7 @@ pub fn backend_name(backend: Backend) -> &'static str {
         Backend::Native => "native",
         Backend::Magick => "magick",
         Backend::Ffmpeg => "ffmpeg",
+        Backend::OpenCv => "opencv",
     }
 }
 
@@ -103,4 +105,35 @@ pub fn alert_json(alert: &Alert) -> Value {
         "code": alert.code.as_str(),
         "message": alert.message,
     })
+}
+
+/// Most marks of each kind sent with one preview, so a busy result stays a small reply.
+pub const MARKS_LIMIT: usize = 2000;
+
+/// Point, line and box lists as JSON, divided by `scale` so a proxy render reports them
+/// in the line's own pixels, like every other coordinate.
+#[must_use]
+pub fn marks_json(values: &[crate::value::Value], scale: f64) -> Value {
+    use crate::value::Value as V;
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let at = |v: f64| (v / scale * 100.0).round() / 100.0;
+    let (mut points, mut lines, mut boxes) = (Vec::new(), Vec::new(), Vec::new());
+    for value in values {
+        match value {
+            V::PointList(list) => points.extend(list.iter().map(|p| json!([at(p.x), at(p.y)]))),
+            V::LineList(list) => lines.extend(
+                list.iter()
+                    .map(|l| json!([at(l.x1), at(l.y1), at(l.x2), at(l.y2)])),
+            ),
+            V::RectList(list) => boxes.extend(
+                list.iter()
+                    .map(|r| json!([at(r.x), at(r.y), at(r.width), at(r.height)])),
+            ),
+            _ => {}
+        }
+    }
+    points.truncate(MARKS_LIMIT);
+    lines.truncate(MARKS_LIMIT);
+    boxes.truncate(MARKS_LIMIT);
+    json!({ "points": points, "lines": lines, "boxes": boxes })
 }

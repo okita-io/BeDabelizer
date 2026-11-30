@@ -614,7 +614,7 @@ impl Operation for Watermark {
     }
 }
 
-fn load_layer(path: &str, ctx: &Ctx<'_>) -> Result<Image> {
+pub(crate) fn load_layer(path: &str, ctx: &Ctx<'_>) -> Result<Image> {
     if path.is_empty() || !Path::new(path).is_file() {
         return Err(EngineError::new(
             ErrorCode::FileMissing,

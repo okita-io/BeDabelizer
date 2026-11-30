@@ -228,7 +228,7 @@ pub fn run_batch(request: &BatchRequest) -> Result<Report> {
 /// Like `run_batch`, with a handle to read progress and to cancel.
 pub fn run_batch_with(request: &BatchRequest, control: &BatchControl) -> Result<Report> {
     let registry = builtin_registry();
-    let backends = Backends::native_only();
+    let backends = Backends::available();
     let alerts = request.stack.alerts(&registry, &backends);
     if !alerts.is_empty() {
         let text = alerts
@@ -456,7 +456,7 @@ fn process_one(
     match execute(
         stack,
         registry,
-        &Backends::native_only(),
+        &Backends::available(),
         image,
         &source,
         settings,

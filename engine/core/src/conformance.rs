@@ -31,6 +31,7 @@ pub fn check_registry(registry: &Registry) -> Vec<ConformanceFailure> {
         native: true,
         magick: true,
         ffmpeg: true,
+        opencv: true,
     };
     let specs = registry.list(backends);
     let mut failures = spec_failures(&specs);
@@ -215,6 +216,7 @@ fn invoke(op: &dyn Operation, mut image: Image) -> Outcome {
             write: false,
             produced: BTreeMap::new(),
             saved: None,
+            scale: 1.0,
         };
         let result = op.run(&mut ctx);
         drop(ctx);
@@ -280,6 +282,7 @@ fn category_is_catalog(category: Category) -> bool {
             | Category::Selection
             | Category::ColorTone
             | Category::Filters
+            | Category::Features
             | Category::Compositing
             | Category::Metadata
             | Category::Flow

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:bedabelizer/category_style.dart';
 import 'package:bedabelizer/engine.dart';
 import 'package:bedabelizer/eyedropper.dart';
+import 'package:bedabelizer/marks.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -27,6 +28,9 @@ class _HomePageState extends State<HomePage> {
   // Shown size and the size of the picture at the shown line, in that line's pixels.
   Size? _previewSize;
   Size? _lineSize;
+
+  /// What the shown line found (points, lines, boxes), drawn over the picture.
+  PreviewMarks _marks = PreviewMarks.empty;
   // A point marker being dragged: the setting's key and where it is now, in line pixels.
   (String, Offset)? _markerDrag;
   // How far from the marker's centre it was grabbed, so it does not jump to the pointer.
@@ -572,6 +576,7 @@ class _HomePageState extends State<HomePage> {
       _preview = base64Decode(png);
       _previewIsInput = input;
       _hasSelection = preview['selection'] == true;
+      _marks = PreviewMarks.fromJson(preview['marks']);
       final shown = Size(
         (preview['width'] as num? ?? 0).toDouble(),
         (preview['height'] as num? ?? 0).toDouble(),
@@ -1520,11 +1525,13 @@ class _HomePageState extends State<HomePage> {
     final line = _lineSize;
     final points = _selectedPoints();
     final boxes = _selectedBoxes();
+    // Marks belong to the line's result, so the picture before the line leaves them off.
+    final marks = _previewIsInput ? PreviewMarks.empty : _marks;
     if (shown == null ||
         line == null ||
         shown.isEmpty ||
         line.isEmpty ||
-        (points.isEmpty && boxes.isEmpty)) {
+        (points.isEmpty && boxes.isEmpty && marks.isEmpty)) {
       return Center(child: Image.memory(_preview!, gaplessPlayback: true));
     }
     return LayoutBuilder(
@@ -1560,6 +1567,23 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
+                if (!marks.isEmpty)
+                  Positioned(
+                    left: margin,
+                    top: margin,
+                    width: size.width,
+                    height: size.height,
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        key: const Key('preview-marks'),
+                        painter: MarksPainter(
+                          marks,
+                          toScreen,
+                          categoryStyle('Features').color,
+                        ),
+                      ),
+                    ),
+                  ),
                 for (final box in boxes)
                   BoxOutline(
                     label: box.label,

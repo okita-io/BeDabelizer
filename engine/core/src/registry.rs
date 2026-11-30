@@ -12,6 +12,7 @@ pub enum Category {
     Selection,
     ColorTone,
     Filters,
+    Features,
     Compositing,
     Metadata,
     Flow,
@@ -23,6 +24,7 @@ pub enum Backend {
     Native,
     Magick,
     Ffmpeg,
+    OpenCv,
 }
 
 /// Which optional tools were found. Native is always available.
@@ -31,6 +33,7 @@ pub struct Backends {
     pub native: bool,
     pub magick: bool,
     pub ffmpeg: bool,
+    pub opencv: bool,
 }
 
 impl Backends {
@@ -40,6 +43,17 @@ impl Backends {
             native: true,
             magick: false,
             ffmpeg: false,
+            opencv: false,
+        }
+    }
+
+    /// Native plus the backends compiled into this build. OpenCV is present only when
+    /// the engine was built with the `opencv` feature.
+    #[must_use]
+    pub fn available() -> Self {
+        Self {
+            opencv: cfg!(feature = "opencv"),
+            ..Self::native_only()
         }
     }
 
@@ -49,6 +63,7 @@ impl Backends {
             Backend::Native => self.native,
             Backend::Magick => self.magick,
             Backend::Ffmpeg => self.ffmpeg,
+            Backend::OpenCv => self.opencv,
         }
     }
 }

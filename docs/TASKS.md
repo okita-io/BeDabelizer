@@ -22,8 +22,8 @@ Parallel work: after M1, M2, M4 and M5 can proceed in parallel, as can the UI tr
 | M2 Stack model | T-2.1 to T-2.5 | todo |
 | M3 Pipeline | T-3.1 to T-3.5 | todo |
 | M4 Image I/O and output | T-4.1 to T-4.7 | todo |
-| M5 Native operations | T-5.10 done; T-5.1 doing; T-5.2 doing (text still open); T-5.3 doing; T-5.4 doing; T-5.5 doing; T-5.6 doing; T-5.7 doing; T-5.8 doing; T-5.9 todo | doing |
-| M6 Optional backends | T-6.1 to T-6.5 | todo |
+| M5 Native operations | T-5.10 done; T-5.1 doing; T-5.2 doing (text still open); T-5.3 doing; T-5.4 doing; T-5.5 doing; T-5.6 doing; T-5.7 doing; T-5.8 doing; T-5.9 todo; T-5.11 done | doing |
+| M6 Optional backends | T-6.1 to T-6.5 todo; T-6.6 written, untested | todo |
 | M7 Batch | T-7.1 to T-7.6 | todo |
 | M8 Command line | T-8.1 to T-8.2 | todo |
 | M9 Bridge | T-9.1 to T-9.2 | todo |
@@ -262,7 +262,7 @@ Every operation task follows the template in SPEC 8.3 and the rules in SPEC sect
 | --- | --- |
 | Auto-orient (`auto_orient`) | Same result as load-time orientation for all 8 fixtures. Idempotent. |
 | Resize (`resize_px`, `resize_pct`, `resize_fit`, `resize_fill`, `resize_width`, `resize_height`, `resize_long`, `resize_short`) | Output size formulas per SPEC 6, minimum 1 px, aspect ratio within 1 px of source for fit, fill, width, height, long, short. Four resampling filters each have a golden. Downscaling a checkerboard with Lanczos shows no aliasing beyond tolerance. |
-| Scale from anchor (`scale_tl`, `scale_t`, `scale_tr`, `scale_l`, `scale_c`, `scale_r`, `scale_bl`, `scale_b`, `scale_br`) | Canvas size unchanged. The anchor pixel position is invariant within 1 px. 100 percent is identity. Marked `changes_geometry`. |
+| Scale from anchor (`scale_tl`, `scale_t`, `scale_tr`, `scale_l`, `scale_c`, `scale_r`, `scale_bl`, `scale_b`, `scale_br`) | Canvas size unchanged. The anchor pixel position is invariant within 1 px. 100 percent is identity. Every pixel scales by the same amount, including the edge and corner pixels, and an even canvas scales evenly around its middle. Marked `changes_geometry`. |
 | Crop (`crop_px`, `crop_pct`, `crop_aspect`, `crop_rect`, `crop_content`) | Output size equals the box after clamping. `crop_pct` never yields zero size. `crop_rect` takes a `Rect` input and alerts without one. `crop_content` removes transparent or uniform margins and returns the content bounds as a `Rect` output. Out-of-bounds follows FR-OP-8. |
 | Extend canvas (`extend_px`, `extend_pct`, `extend_size`, `extend_aspect`) | New area filled with the color. Original pixels at the expected offset. Result size per variant. |
 | Move (`move_px`, `move_pct`, `move_point`) | Content shifted exactly. Uncovered area transparent. Move by 0 is identity. |
@@ -306,6 +306,7 @@ Every operation task follows the template in SPEC 8.3 and the rules in SPEC sect
 | Smooth (`sel_smooth`), Border (`sel_border`) | Border of a filled square has the ring width asked, and zero interior. |
 | Fill holes (`sel_fill_holes`), Remove specks (`sel_remove_specks`), Keep largest (`sel_keep_largest`) | Threshold semantics exact. Connectivity 4 is documented. A tie for largest keeps the first in scan order. |
 | Selection opacity (`sel_opacity`) | Mask values scaled, 100 percent is identity, 0 empties. |
+| Scale selection (`sel_scale`) | Canvas size stays the same. 100 percent is identity. Above 100 enlarges around the anchor and below 100 shrinks toward it. Default anchor is the selected bounds. Nearest sampling, matching Scale. An even-width selection stays centered at 200, 300 and 50 percent. |
 | Combine (`sel_union`, `sel_intersect`, `sel_subtract`) | Set algebra laws hold (Prop): union commutative, intersect commutative, `A - A` is empty. Different mask sizes raise `E_MASK_STALE`. |
 | Delete selected (`delete_selected`), Fill selected (`fill_selected_color`, `fill_selected_gradient`) | SPEC 6 formulas. A half mask gives half alpha or half blend. Missing mask alerts. |
 | Mask to alpha (`mask_to_alpha`), Show selection (`show_selection`) | Alpha equals the mask. Overlay is visibly distinct and documented. |
@@ -341,6 +342,21 @@ All of these accept the optional `Mask` input and pass the "no mask" and "half m
 | Despeckle, Edge detect (`edge_sobel`, `edge_laplacian`), Emboss, Pixelate | Flat image gives zero edges. Pixelate output has constant blocks of the requested size. |
 | Add noise (`noise_uniform`, `noise_gauss`, `noise_sp`) | Seeded and deterministic. Mean of Gaussian noise is within 1 level of the original over a large flat fixture. |
 | Vignette, Dilate and erode, Drop shadow, Glow | Dilate then erode of a large solid shape preserves its center. Shadow offset and blur match parameters. |
+
+### T-5.11 Features: find, mark, extract (Needs: T-1.3, T-5.3)
+
+- **Status**: done. Native ops use `imageproc` (no default features). Value kinds `PointList`, `LineList`, `RectList`. The preview reply carries `marks` for the shown line and the window draws them.
+
+| Operation (ids) | Accept |
+| --- | --- |
+| Canny (`edge_canny`) | A vertical step gives edges only next to the step. Alpha is kept. |
+| Threshold (`threshold_otsu`, `threshold_adaptive`) | Two tones split into black and white. Invert swaps them. |
+| Morphology (`morph_open`, `morph_close`, `morph_gradient`, `morph_tophat`, `morph_blackhat`) | Radius 0 is identity. Opening removes a speck smaller than the radius and keeps a larger square. Top hat keeps the speck only. |
+| Find corners (`find_corners`) | The four corners of a square are found within 2 px, no two closer than the spacing. |
+| Find straight lines (`find_lines`) | A horizontal bar gives one horizontal line across the image. |
+| Find regions (`find_regions`) | Boxes are exact, largest first, smaller than the area limit dropped. A blank image gives an empty list, no `largest`, and a warning. |
+| Find image (`find_template`) | A crop of a textured image is found at its exact position, and at half the position on a half-size proxy. A flat image gives nothing and a warning. |
+| Mark (`mark_points`, `mark_lines`, `mark_boxes`), Select boxes (`select_boxes`) | Box borders are painted inside the box. A half-transparent color blends. Grow widens the mask by the given pixels. |
 
 ### T-5.6 Compositing and annotation (Needs: T-1.1, T-5.1)
 
@@ -419,6 +435,13 @@ All of these accept the optional `Mask` input and pass the "no mask" and "half m
 - **Do**: Extract frame (time and frame-number variants), Apply LUT (`.cube`), Deband, `hqdn3d` denoise, palette-optimized GIF encoding option.
 - **Accept**: Same availability rule as T-6.4. Extract frame at time 0 equals the first frame. A LUT that is identity leaves pixels within tolerance. Invalid LUT file raises `E_FILE_MISSING` or `E_BACKEND_FAILED` with ffmpeg's message.
 - **Tests**: Int in the "both" job.
+
+### T-6.6 OpenCV operations
+- **Needs**: T-5.11
+- **Status**: written, not built here (no OpenCV on the development machine). Behind the `opencv` cargo feature in core, bridge, cli and mcp.
+- **Do**: `cv_orb_keypoints`, `cv_match_features`, `cv_detect_faces`, `cv_inpaint`, `cv_clahe`, `cv_grabcut`, all with backend `opencv`.
+- **Accept**: Without the feature, the ops are hidden from the catalog and a stack that uses one alerts `E_BACKEND_MISSING` with a message naming `--features opencv` (tested). With it, each finds or changes what its name says on a fixture, and passes the conformance template.
+- **Tests**: Unit without the feature. Int in a CI job with OpenCV installed (not set up yet).
 
 ---
 

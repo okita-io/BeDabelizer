@@ -6,97 +6,66 @@ It is a new app in the spirit of [DeBabelizer](https://en.wikipedia.org/wiki/DeB
 
 Licensed under the [MIT License](LICENSE).
 
+![The BeDabelizer window. On the left, a stack of nine operations finds a kobold archer's background color from a point, selects that color, smooths and grows the selection, deletes it, fits the picture in 1024 pixels, sets a 1024 by 1024 canvas and saves. On the right, the preview shows the cut-out archer for image 1 of 108 in the folder. The input and output folders sit along the bottom.](docs/images/bedabelizer-window.png)
+
 ## What you do with it
 
-1. Drop an image into the preview.
-2. Build a stack, one operation per line. A typical stack is auto-orient, resize, crop, set name, set format, save.
-3. Click a line. The preview shows the image after every enabled operation up to and including that line.
-4. Point the app at a directory. BeDabelizer runs the stack on each image in it. Save writes the result.
+1. Open an image, or drag one onto the window. Drag a folder, or choose **Input folder**, to browse its images with the ← and → keys.
+2. Build a stack, one operation per line. A typical stack is resize, crop, set name, set format, save. The one in the picture above cuts out a background: it takes a color from a point, selects that color, cleans up the selection, deletes it, then sizes and saves the result.
+3. Click a line. The preview shows the image after every enabled line down to and including that one. Points, boxes and selections the line uses are drawn on the picture, and you can drag them.
+4. Choose an output folder and press **Run**. BeDabelizer runs the stack on every image in the input folder. To run only some images, drop them on the window instead.
 
-The stack is the document. Grow it, shorten it, drag lines into a new order, and reuse it on the next folder.
-
-```
-┌─ Stack ──────────────────────────────────────────┬─ Preview ────────────────────────┐
-│ [x] 1  Auto-orient                         ⚙ ✕   │                                  │
-│ [x] 2  Resize (percent)                    ⚙ ✕   │                                  │
-│>[x] 3  Crop (aspect ratio)                 ⚙ ✕   │     image after line 3           │
-│ [x] 4  Set name                            ⚙ ✕   │                                  │
-│ [x] 5  Set format            webp          ⚙ ✕   │                                  │
-│ [x] 6  Save                                ⚙ ✕   │                                  │
-│                                                  │                                  │
-│                                   [+] [-]        │   step 3 of 6                    │
-└──────────────────────────────────────────────────┴──────────────────────────────────┘
-  Batch:  ~/Pictures/in  →  ~/Pictures/out      [Run]
-```
-
-Legend: `[x]` line enabled, `[ ]` line disabled (skipped), `⚙` options, `✕` remove (a trash icon in the app).
+The stack is the document. Grow it, shorten it, reorder it, save it as a `.bdstack` file and reuse it on the next folder.
 
 ## The stack
 
-The stack is a single ordered list. One line is selected at a time and the preview follows it.
+The stack is an ordered list on the left of the window. One line is selected at a time and the preview follows it.
 
-**Add.** `[+]` at the bottom opens the operation panel (see [Choosing an operation](#choosing-an-operation)). The chosen operation is inserted directly under the selected line and becomes the selection. The last line is usually selected, so `[+]` usually appends. Select a line in the middle first when the new step belongs there.
+Each line is a small framed row:
 
-**Remove.** Each line has a trash icon at its right end. `[-]` at the bottom removes the selected line. After `[-]`, the last remaining line becomes selected, so repeated `[-]` peels the stack from the bottom. After the trash icon, the line that was below the removed one (or the new last line) is selected, so you stay near where you were working.
+- a checkbox that turns the line on or off. A line that is off fades, stays in place, and is skipped by the preview and by a run.
+- an icon for the operation's group, in that group's color (see the table below).
+- the operation's name, and under it a one-line summary of its settings. When an input comes from another line, the summary says so first, for example `mask from Select color range · radius 1.0`. A line that cannot run turns red and the summary shows the reason.
+- ↑ and ↓ to move the line, and a sliders button that opens its options.
 
-**Reorder.** Drag a line up or down and drop it. The dragged line stays selected and the preview recomputes. Reordering can break an input binding. See [Data flow](#data-flow-between-operations).
+**Add.** `[+]` above the stack opens the catalog (see [Choosing an operation](#choosing-an-operation)). The chosen operation goes directly under the selected line and becomes the selection. Select a line in the middle first when the new step belongs there.
 
-**Enable and disable.** Each line has a checkbox. A disabled line stays in the stack but is skipped in preview and batch. It is the quickest way to compare before and after.
+**Remove.** `[-]` removes the selected line and selects the new last line, so pressing it again peels the stack from the bottom.
 
-**Undo and redo.** Every stack edit (add, remove, reorder, parameter change, toggle) is undoable.
-
-**Options.** Each line has an `⚙` button that opens that operation's options dialog (see [Options dialogs](#options-dialogs)). Most operations also ship with sensible defaults, so many lines work without opening the dialog at all.
+**Undo and redo.** The arrows at the top right undo and redo every stack edit: adding, removing, moving, changing a setting, switching a line on or off, and opening or starting a stack.
 
 **Note.** A Note line holds a comment and does nothing. Use it to label sections of a long stack.
 
+| Group | Icon | For example |
+| --- | --- | --- |
+| Geometry | crop and rotate | resize, crop, rotate, resize canvas |
+| Values | braces | point, color from coordinate, image size |
+| Selection | dashed marquee | select color range, grow selection, delete selected |
+| Color and tone | palette | levels, hue, invert |
+| Filters | blur | blur, sharpen, denoise |
+| Features | focus frame | find corners, lines, regions or an image; mark them; Canny edges, thresholds |
+| Compositing | layers | add text, watermark, border |
+| Metadata | tag | strip metadata, set DPI |
+| Flow | split route | skip rules, note |
+| Output | save | set name, set format, save |
+
+Planned and not built yet: dragging a line to reorder it, and a trash icon on each line.
+
 ## Choosing an operation
 
-The `[+]` panel lists every available operation, grouped by category, with a search box. Operations whose behavior depends on units or on where their input comes from are separate entries, so the choice is made when you add the line, not buried in a form:
+`[+]` opens the catalog. The search box has the cursor, so you can type straight away. A row of group icons filters the list to one group, and tapping the same icon again shows every group. Each entry shows its group icon, its name, and its group and id. Click an entry to add it.
 
-```
-┌─ Add operation ──────────────────────────────────┬─ Details ────────────────────────┐
-│  Search: [ resize_______ ]                       │  Resize (percent)                │
-│                                                  │                                  │
-│  Geometry                                        │  Scales the image by a           │
-│    Resize        ▸ pixels                        │  percentage of its size.         │
-│                    percent                       │                                  │
-│                    fit within box                │  Needs:  nothing                 │
-│                    fill box                      │  Gives:  image                   │
-│                    width only / height only      │  Backend: native                 │
-│                    long edge / short edge        │                                  │
-│    Scale from anchor  ▸ center ...               │        [Add under line 3]        │
-│    Crop          ▸ pixels / percent / ...        │                                  │
-│  Values    Selection    Color and tone           │                                  │
-│  Filters   Compositing  Metadata   Output        │                                  │
-└──────────────────────────────────────────────────┴──────────────────────────────────┘
-```
+Operations whose behavior depends on units or on where their input comes from are separate entries, so the choice is made when you add the line, not buried in a form. Each entry is its own operation with its own id and settings (`resize_px`, `resize_pct`, `resize_fit`), sharing code underneath. That keeps each line's label honest: a line reads "Resize (percent)", not "Resize".
 
-Each entry is its own operation with its own id and parameter list (`resize_px`, `resize_pct`, `resize_fit`), sharing code underneath. That keeps each line's label honest: a line reads "Resize (percent)", not "Resize".
-
-Operations that need ImageMagick or ffmpeg are listed only when that tool is installed. See [Backends](#backends).
+Operations that need ImageMagick, ffmpeg or OpenCV are listed only when that backend is available. See [Backends](#backends).
 
 ## Options dialogs
 
-An operation's options open in a dialog built from its parameter list. Each parameter type has its own editor, so the dialog is the right tool for the job:
+An operation's options open in a dialog built from its parameter list, so a new operation never needs a new screen. **Apply** (or Enter) saves the settings as one undoable edit, and **Cancel** leaves the line as it was.
 
-```
-┌─ Options ────────────────────────────────────────┬─ Preview ──────────────────────────────┐
-│  Crop (pixels)                                   │                                        │
-│                                                  │     ┌ ─ ─ ─ ─ ─ ┐                      │
-│  Box     x [ 120 ]  y [  80 ]                    │     ╎           ╎    draggable box     │
-│          w [ 640 ]  h [ 480 ]                    │     ╎   crop    ╎    on the image      │
-│          [ Draw box on preview ]                 │     └ ─ ─ ─ ─ ─ ┘                      │
-│                                                  │                                        │
-│  If outside the image:                           │  Other editors:                        │
-│    (•) clamp   ( ) fail the file                 │  Color  swatches, hex, eyedropper      │
-│                                                  │  Angle  dial + live preview            │
-│  Tip: to take the box from a Rect line above,    │  Curve  drag control points            │
-│  add "Crop (box from Rect)" instead.             │                                        │
-│                [Cancel]  [OK]                    │                                        │
-└──────────────────────────────────────────────────┴────────────────────────────────────────┘
-```
+The dialog today has number and text fields, switches, drop-down choices, separate fields for each coordinate of a point or box, and a color field with a swatch and an eyedropper (see [Working on the preview](#working-on-the-preview)). Points and boxes can also be dragged on the preview. The richer editors in the table below are planned.
 
-| Param type | Holds | Editor |
+| Param type | Holds | Planned editor |
 | --- | --- | --- |
 | `Int` | whole number, with min and max | stepper |
 | `Float` | decimal number, with min and max | slider and field |
@@ -117,27 +86,27 @@ An operation's options open in a dialog built from its parameter list. Each para
 
 Units follow the operation. A `Rect` in "Crop (percent)" is 0 to 100 on each axis. In "Crop (pixels)" it is in image pixels.
 
-New operations never need a new screen. The dialog is generated from the parameter list.
+
+## Working on the preview
+
+The preview on the right shows the open image through the stack, down to the selected line. Above it is the image's path, which wraps when it is long, and a title such as `archer_attack_s111_00001_.png (1/108) · 1024×1024 from 832×1248`: the file name, its place in the folder being browsed, the size shown, and the size of the original. Zoom with the trackpad or mouse wheel and drag to pan.
+
+- **Open by dragging.** Drop an image on the window to preview it. Drop a folder to browse it from its first image. Drop a file on the **Input path** field to use that file's folder as the input.
+- **Browse a folder.** ← and → step to the previous and next image, in the order a run uses them. Before the first image comes the last, and after the last comes the first.
+- **Run a few images.** Drop several images at once to browse just those. A chip in the batch bar shows how many there are, and **Run** processes only those images (see [Batch](#batch)).
+- **Points.** When the selected line has a point, such as Point or Color from coordinate, a crosshair marks it. Drag the crosshair to move the point. A point outside the picture is pinned to the edge and labelled as outside.
+- **Boxes.** A box setting, such as Rect, Crop or Color from box average, is drawn as an outline with a handle on each corner. Drag the inside to move it and a corner to resize it. It stays inside the picture.
+- **Before and after.** A line that moves pixels around, such as a crop, works on the picture before it. While such a line is selected, the preview shows that picture with the box over it, and **Show result** switches to the line's result.
+- **Found features.** When the selected line finds something (corners, lines, regions, a template), what it found is drawn over the picture in the Features color: a ring per point, a line per line, an outline per box. Nothing is changed until a Mark line draws it into the image.
+- **Selections.** When the selected line makes or uses a selection, the selected pixels are tinted red, more strongly where they are more selected. **Show selection** turns the tint off and on.
+- **Eyedropper.** Every color setting in an options dialog has an eyedropper button. It hides the dialog, turns the pointer into an eyedropper with a swatch of the color under it, and a click puts that color into the setting. It picks from the picture as it reaches that line, never from the selection tint. Esc cancels.
+- **Speed.** While you work, the preview is drawn first on a reduced copy and then at full size. Settings measured in pixels are scaled for the reduced copy, so it looks the same. Results are cached per line, so going back to an earlier line is instant.
 
 ## Data flow between operations
 
-Order in the stack matters. Besides the image itself, a line can produce a typed value that later lines consume. A producing line shows a down arrow and the type of its output. A consuming line takes that value as an input.
+Order in the stack matters. Besides the image itself, a line can produce a typed value that later lines consume. The summary of the consuming line names where its value comes from. In the picture at the top, `Color from coordinate` reads `point from Point`, `Select color range` reads `color from Color from coordinate (point)`, and each selection step reads the mask from the one above it.
 
-Value types: `Color`, `Point`, `Rect`, `Number`, `String`, `Mask`, `ColorList`.
-
-```
-┌─ Stack ──────────────────────────────────────────┬─ Details ──────────────────────────────┐
-│ [x] 1  Color from box average  ↓ color     ⚙ ✕   │                                        │
-│ [x] 2  Select color range    ↓ mask        ⚙ ✕   │  line 2 takes color from line 1        │
-│ [x] 3  Delete selected                     ⚙ ✕   │  line 3 takes mask from line 2         │
-│ [x] 4  Resize (percent)                    ⚙ ✕   │                                        │
-│>[x] 5  Fill selected                     ⚠ ⚙ ✕   │  line 5 needs a Mask and a Color       │
-│ [x] 6  Set format            webp          ⚙ ✕   │  Mask: stale after line 4              │
-│ [x] 7  Save                                ⚙ ✕   │  Color: from line 1                    │
-│                                                  │                                        │
-│  ⚠ 5: mask from line 2 is stale (line 4 resizes) │  Preview skips line 5                  │
-└──────────────────────────────────────────────────┴────────────────────────────────────────┘
-```
+Value types: `Color`, `Point`, `Rect`, `Number`, `String`, `Mask`, `ColorList`, and the lists that find operations give: `PointList`, `LineList`, `RectList`.
 
 Rules:
 
@@ -145,7 +114,7 @@ Rules:
 2. **Per image.** In a batch, every producing line is evaluated on each image. "Color from box average" gives each image its own color.
 3. **Alert.** A line shows `⚠` when it cannot run: a required input has no producer above it, the bound producer was removed, disabled or moved below, the types no longer match, or a parameter is invalid. Hover the alert for the reason.
 4. **Stale masks.** A `Mask` belongs to the image size it was made on. If a line that changes the image size or position (resize, crop, rotate, move, flip, extend canvas) sits between the mask and its consumer, the consumer shows `⚠` ("mask is stale"). Put the selection after the geometry, or rebuild it.
-5. **Optional inputs.** Some inputs are optional, such as a `Mask` that limits a color adjustment to a selection. Without a producer, the operation applies to the whole image and no alert is shown.
+5. **Optional inputs.** Some inputs are optional, such as a `Mask` that limits a color adjustment to a selection, or a `Color` that replaces Extend canvas's fill. Without a producer, the operation uses its own settings and no alert is shown. A value that a line in between has already used, such as a color a selection consumed or a mask a delete consumed, does not carry on to an optional input further down. Bind it explicitly to use it again.
 6. **Alerts and running.** In preview, a line with an alert is skipped and a banner names it. A batch will not start while any enabled line has an alert.
 7. **Stable ids.** Bindings are stored by line id, not by position, so reordering keeps them when the types still line up.
 
@@ -200,15 +169,16 @@ Two source files can map to one output name, for example `a.png` and `a.jpg` bot
 
 ## Backends
 
-Operations run on one of three backends. The function picks its backend, not the user.
+Operations run on one of four backends. The function picks its backend, not the user.
 
 | Backend | Availability | Used for |
 | --- | --- | --- |
 | Native | always, built into the app | everyday edits, color, filters, text, compositing, common formats |
 | ImageMagick | optional, when `magick` is on `PATH` | operations the native engine does not cover (see the catalog) |
 | ffmpeg | optional, when `ffmpeg` is on `PATH` | extra input and output formats, video stills, LUTs, some filters |
+| OpenCV | optional, when the engine is built with `--features opencv` | ORB keypoints, feature matching, cascade face detection, inpainting, CLAHE, GrabCut |
 
-The engine checks for the binaries once at startup. Operations whose backend is missing stay out of the `[+]` panel. A stack file that uses one shows that line with `⚠` ("needs ffmpeg") instead of failing to load. Nothing optional is ever required to open the app.
+OpenCV is linked into the engine rather than called as a program, so it is chosen when the engine is built (see [Building with OpenCV](#building-with-opencv)). A build without it stays small and needs nothing extra; the Features group's native operations cover edges, thresholds, corners, lines, regions and template matching. The engine checks for the binaries once at startup. Operations whose backend is missing stay out of the `[+]` panel. A stack file that uses one shows that line with `⚠` ("needs ffmpeg") instead of failing to load. Nothing optional is ever required to open the app.
 
 **ffmpeg as a format bridge.** When ffmpeg is present, the app uses it to read formats the native engine cannot (for example HEIC, JPEG XL, and frames from video) by converting them to an intermediate image, and to write formats the native engine cannot. Bridged formats then appear in file scans and in Set format. This happens inside the engine and is invisible in the stack.
 
@@ -282,6 +252,7 @@ The catalog below is the target for the first releases. "Variants" are separate 
 | Invert selection | | `Mask` | `Mask` |
 | Grow selection | pixels, percent of image size | `Mask` | `Mask` |
 | Shrink selection | pixels, percent of image size | `Mask` | `Mask` |
+| Scale selection | percent, anchor | `Mask` | `Mask` |
 | Soften selection | radius | `Mask` | `Mask` |
 | Sharpen selection | threshold | `Mask` | `Mask` |
 | Smooth selection | radius | `Mask` | `Mask` |
@@ -300,6 +271,7 @@ Mask edit notes:
 
 - **Soften** blurs the mask edge so later operations blend. **Sharpen** pushes partial values to fully selected or fully unselected at the threshold, undoing a soften.
 - **Grow** and **Shrink** move the edge outward or inward. **Smooth** rounds jagged edges without moving them far. **Border** keeps a ring of the given width along the edge.
+- **Scale** resamples the mask around an anchor and keeps the canvas size. 100 percent is unchanged. Above 100 enlarges the selection and below 100 shrinks it. The default anchor is the center of the selected bounds. Canvas anchors match Scale. Sampling is nearest, so a hard edge stays hard.
 - **Fill holes** and **Remove specks** clean up selections from noisy color ranges. **Keep largest region** drops everything but the biggest connected area.
 - **Selection opacity** scales how strongly the selection applies, for partial effects.
 
@@ -364,6 +336,32 @@ All operations here take an optional `Mask`.
 | Wave and swirl (ImageMagick) | | |
 | Deband (ffmpeg) | | |
 
+### Features (find, mark, extract)
+
+Find operations leave the image unchanged and give a list of what they found, in the image's pixels. Mark operations draw a list into the image. The native operations use [imageproc](https://crates.io/crates/imageproc); the `cv_` operations need [OpenCV](#building-with-opencv).
+
+| Operation | Variants | Needs | Gives | Notes |
+| --- | --- | --- | --- | --- |
+| Edge detect (Canny) | | optional `Mask` | | White edges on black. Low and high thresholds. |
+| Threshold | Otsu, adaptive | optional `Mask` | | Black and white. Adaptive compares each pixel with its neighbourhood mean. |
+| Morphology | open, close, gradient, top hat, black hat | optional `Mask` | | Per channel, disc of the given radius. |
+| Find corners | | | `PointList` | FAST corners, strongest first, with a minimum spacing. |
+| Find straight lines | | | `LineList` | Canny then Hough. Lines run across the image, ranked by edge pixels on them. |
+| Find regions | dark, light, visible | optional `Mask` | `RectList`, `Rect` (largest) | 8-connected regions after an Otsu split, or of a selection. Smallest area and count limits. |
+| Find image (template) | | | `Rect`, `RectList` | Zero-mean normalized cross-correlation, coarse to fine. Gives nothing and warns below the smallest score. |
+| Mark points | cross, circle, dot | `PointList` | | Size, thickness and color. |
+| Mark lines | | `LineList` | | Thickness and color. |
+| Mark boxes | | `RectList` | | Drawn inside each box. |
+| Select boxes | | `RectList` | `Mask` | Grow or shrink each box. Feed it to Blur or Delete selected to hide what was found. |
+| Find keypoints (ORB) | OpenCV | | `PointList` | |
+| Find image (feature match) | OpenCV | | `Rect`, `PointList` | ORB features matched by Hamming distance. Finds the image at any size or rotation. |
+| Find faces (cascade) | OpenCV | | `RectList`, `Rect` (largest) | Needs a Haar or LBP cascade XML file. |
+| Remove selected (inpaint) | OpenCV | `Mask` | | Telea or Navier-Stokes. |
+| Local contrast (CLAHE) | OpenCV | optional `Mask` | | On the lightness channel. |
+| Select object (GrabCut) | OpenCV | `Rect` | `Mask` | The box from Find regions, Find faces or Rect. |
+
+Examples: Find regions → Crop (box) crops to the largest object. Find faces → Select boxes → Blur (Gaussian) blurs faces. Find image → Mark boxes outlines a logo wherever it appears.
+
 ### Compositing and annotation
 
 | Operation | Variants | Notes |
@@ -410,8 +408,9 @@ The first version is a desktop app for macOS, Windows, and Linux. The goals are 
 | --- | --- |
 | Core engine | Rust library: stack model, registry, preview cache, batch runner, native operations, backend adapters |
 | UI | Flutter desktop |
-| Bridge | In-process FFI to the engine (`flutter_rust_bridge`). No server, no ports, no network. |
+| Bridge | The engine built as a C library that the window calls in-process through `dart:ffi`, one JSON request and reply per call, on a background isolate. No server, no ports, no network. |
 | Command line | A thin Rust binary on the same engine: `bedabelizer run --stack web.bdstack --in ~/Pictures/in --out ~/Pictures/out` |
+| Agents | `bedabelizer-mcp`, an MCP server on the same engine, and a local socket in the window when the user allows it |
 
 Why this shape:
 
@@ -420,7 +419,7 @@ Why this shape:
 - **No localhost service.** An in-process bridge removes the packaging and security problems of a local HTTP server, and previews move memory instead of copying bytes over a socket.
 - **The UI is replaceable.** The engine has no UI dependency. If a smaller UI toolkit proves better for download size or startup, the core and command-line tool carry over unchanged. Flutter adds its own runtime to the download, so a pure-Rust UI would be smaller. The Flutter choice trades some size for faster UI development and consistent editors.
 
-Planned native building blocks, subject to benchmarking: the `image` crate family for decoding and encoding, `fast_image_resize` for SIMD resizing, and `rayon` for parallel batches.
+The engine uses the `image` crate for decoding, encoding and resampling, and `rayon` for parallel batches. SIMD resizing (`fast_image_resize`) is a candidate once there are benchmarks.
 
 The Flutter side owns the window, the stack list, the `[+]` panel, the options dialogs, file dialogs, and progress. It does not implement image operations.
 
@@ -428,66 +427,62 @@ The Flutter side owns the window, the stack list, the `[+]` panel, the options d
 
 The preview for a line is the original image with every enabled line above it, and the line itself, applied. Lines after the selection are not part of the preview.
 
-The engine keeps a cache of the intermediate image after each line, keyed by a hash of the stack up to that line and the source file. Changing a parameter on line 5 recomputes lines 5 onward. Selecting line 3 after viewing line 8 costs nothing. Large images are previewed on a downscaled proxy while you drag a slider and recomputed at full size when you let go.
+The engine keeps a cache of the intermediate image after each line, keyed by a hash of the stack up to that line and the source file. Changing a parameter on line 5 recomputes lines 5 onward. Selecting line 3 after viewing line 8 costs nothing. Each change is first drawn on a downscaled proxy (1600 pixels on the long side by default) and then at full size. A newer request or any edit cancels a render that is still going.
 
 ### Operation registration
 
-An operation is a small Rust module: a spec and a function. The spec declares the id, name, category, backend, parameters, inputs and outputs. The stack, preview, batch runner and UI never special-case an operation. The `[+]` panel and the options dialog are built from the registry.
+An operation is a small Rust type: a spec and a `run` function. The spec declares the id, name, group, backend, settings, inputs and outputs. The stack, preview, batch runner and window never special-case an operation. The catalog and the options dialog are built from the registry.
 
 ```rust
-// engine/src/ops/geometry/scale_center.rs
-use crate::prelude::*;
+// engine/core/src/geometry.rs (shortened)
+struct ResizeCanvas;
 
-pub struct ScaleCenter;
-
-impl Operation for ScaleCenter {
+impl Operation for ResizeCanvas {
     fn spec(&self) -> OpSpec {
-        OpSpec::new("scale_center", "Scale from center", Category::Geometry, Backend::Native)
-            .param(Param::percent("percent").default(100.0).range(1.0, 1000.0))
+        geometry("canvas_size", "Resize canvas (pixels)", "canvas")
+            .param(Param::int("width").default_int(0).limit(0.0, 100_000.0).pixels().label("Width"))
+            .param(Param::int("height").default_int(0).limit(0.0, 100_000.0).pixels().label("Height"))
+            .param(ops::anchor_param())
+            .param(Param::color("background", [0, 0, 0, 0]).label("Fill"))
+            .input(Slot::optional("color", ValueKind::Color))
     }
 
-    fn run(&self, ctx: &mut Ctx) -> Result<()> {
-        let pct = ctx.params.percent("percent")?;
-        ctx.image = scale_about(&ctx.image, pct / 100.0, Anchor::Center);
+    fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
+        let width = ctx.i64("width")?;
+        // ... work out the canvas and where the picture sits on it ...
+        *ctx.image = ctx.image.place(canvas_w, canvas_h, x, y, fill)?;
         Ok(())
     }
 }
-
-register_operation!(ScaleCenter);
 ```
 
-This is the intended shape, not a finished API. Operations register at compile time, so adding one means adding a module and rebuilding. A runtime plugin system is not part of the first version.
+Each group's file adds its operations to the registry in a `register` function, so adding one means adding a type and rebuilding. A runtime plugin system is not part of the first version. A setting measured in pixels is marked `.pixels()` so a proxy preview scales it, and every registered operation must pass the checks in `conformance.rs`: no panic on a one-pixel image or partial alpha, and the same result twice.
 
-An operation with inputs or outputs declares them in the spec, and reads and writes them through `ctx`:
-
-```rust
-.input(Slot::color("color"))
-.output(Slot::mask("mask"))
-```
+Lines pass values on through `ctx`: an operation reads its inputs from `ctx.inputs` and hands values to later lines with `ctx.produce`.
 
 ## Batch
 
-Batch mode takes:
+The batch bar runs along the bottom of the window: **Input folder** and **Output folder** with their paths, and **Subfolders**. **Dry run** and **Run** sit under the stack. A line under the paths says what is missing before a run can start, or how far a run has got. **Cancel** appears while a run is going.
 
-- an input directory
-- an output directory
-- the current stack
+A run takes one of:
+
+- **a folder**, which needs an output folder. The output folder must not be the input folder or inside it. The check compares resolved paths.
+- **dropped images**, run in the order they were dropped. With no output folder, each result is saved in its original's folder. A result that would replace its original is refused before anything is written, so add a Set name or change the format.
+- **one image file**, which runs as a batch of one.
 
 Behavior:
 
-- The output directory must not be the input directory, or a folder inside it. The check compares resolved paths.
-- The engine walks the input directory, decodes every file whose format it can read, and records files it cannot read as skipped.
-- Subfolders are off by default. One toggle includes them and mirrors the source tree into the output directory.
-- Files are processed in parallel, one per CPU core by default. The count is a setting.
-- Each producing line is evaluated per image.
-- A geometry parameter that falls outside a particular image (a crop box larger than the image) is clamped by default. A setting makes it fail that file instead.
-- A failed file is recorded with its reason and the run continues.
-- The UI shows a count, the current filenames, a cancel button, and, when finished, a report of written, skipped and failed files. The report can be exported as text.
-- A dry run lists every output filename and flags collisions without writing anything.
-- Batch will not start while any enabled line has an alert.
+- The engine decodes every file whose format it can read, and records files it cannot read as skipped.
+- Subfolders are off by default. When on, images in subfolders are included and the source tree is mirrored in the output folder.
+- Files are processed in parallel, one per CPU core by default.
+- Each producing line is evaluated per image, so Color from box average gives each image its own color.
+- A geometry setting that falls outside a particular image (a crop box larger than the image) is clamped by default. A setting makes it fail that file instead.
+- A failed file is recorded with its reason and the run continues. A 16-bit image that an 8-bit operation converts is reported for that file.
+- A dry run lists every output name and flags collisions without writing anything. When several files would get the same name with overwrite on, the last one in order keeps it and the others are reported.
+- A run will not start while any enabled line has an alert.
 - Cancel stops cleanly: files already written stay, and no partial file is left behind. Output is written to a temporary name and renamed when complete.
 
-Input files are never modified.
+When the run ends, a report lists what was written, skipped and failed. Input files are never modified.
 
 ## Stack files
 
@@ -520,24 +515,32 @@ Rules:
 BeDabelizer/
 ├── LICENSE
 ├── README.md
+├── docs/                    SPEC.md, TASKS.md, AGENTS.md, images/
 ├── engine/                  Rust workspace
-│   ├── core/                library
-│   │   └── src/
-│   │       ├── registry.rs      operation specs, discovery
-│   │       ├── stack.rs         lines, bindings, alerts, (de)serialization
-│   │       ├── preview.rs       apply through the selected line, cache
-│   │       ├── batch.rs         directory runner, report
-│   │       ├── backends/        native, magick, ffmpeg adapters
-│   │       └── ops/             one module per operation, grouped by category
-│   ├── cli/                 `bedabelizer` command-line binary
-│   └── bridge/              FFI surface used by Flutter
-└── app/                     Flutter desktop UI
-    └── lib/
-        ├── stack/           list, drag reorder, toggles, alerts, [+] and [-]
-        ├── catalog/         the [+] panel
-        ├── options/         generated dialog and per-type editors
-        ├── preview/         preview canvas and on-image editors (box, point)
-        └── batch/           directories, progress, report
+│   ├── core/src/            the engine library
+│   │   ├── registry.rs, describe.rs   operation specs and their JSON form
+│   │   ├── params.rs, value.rs        settings and the values lines pass on
+│   │   ├── stack.rs                   lines, bindings, alerts, .bdstack files
+│   │   ├── pipeline.rs, preview.rs    running lines, the per-line cache, proxies
+│   │   ├── batch.rs                   folder and file runs, reports
+│   │   ├── io.rs, exif.rs, image.rs   decoding, encoding, metadata, pixels
+│   │   ├── ops.rs, geometry.rs, warp.rs, values.rs, selection.rs,
+│   │   │   color.rs, filters.rs, features.rs, composite.rs, metadata.rs, flow.rs
+│   │   ├── opencv_ops.rs              operations that need OpenCV (`--features opencv`)
+│   │   │                              the operations, by group
+│   │   ├── control.rs                 the socket that lets other programs drive the app
+│   │   └── conformance.rs, verify.rs  checks every operation must pass
+│   ├── cli/                 `bedabelizer` command-line tool
+│   ├── bridge/              the engine as a library for the window
+│   └── mcp/                 `bedabelizer-mcp`, the server for AI agents
+└── app/                     Flutter desktop window
+    ├── lib/
+    │   ├── home.dart            stack, catalog, options, preview, batch bar
+    │   ├── eyedropper.dart      eyedropper, point markers, box outlines
+    │   ├── marks.dart           drawing what a find line found
+    │   ├── category_style.dart  group icons and colors
+    │   └── engine.dart          calls into the engine library
+    └── test/                widget and end-to-end tests against the real engine
 ```
 
 ## Building and running
@@ -561,22 +564,33 @@ flutter run -d macos
 
 Use `-d windows` or `-d linux` on those platforms. `flutter build macos --debug` writes `app/build/macos/Build/Products/Debug/bedabelizer.app` without launching it.
 
+### Building with OpenCV
+
+The OpenCV operations are off by default. To build them, install OpenCV 4 and libclang, then pass the feature to whichever part you build:
+
+```
+brew install opencv llvm          # macOS; on Linux, libopencv-dev and libclang-dev
+cargo build -p bedabelizer-bridge --features opencv --manifest-path engine/Cargo.toml
+```
+
+The `opencv` crate finds OpenCV through `pkg-config` or `OPENCV_LINK_LIBS`, `OPENCV_LINK_PATHS` and `OPENCV_INCLUDE_PATHS`; see its [install notes](https://github.com/twistedfall/opencv-rust/blob/master/INSTALL.md). The CLI and MCP server take the same flag. A build with OpenCV links its libraries (tens of megabytes), so ship them with the app.
+
 ### Command line
 
 ```
 cargo run --manifest-path engine/Cargo.toml -p bedabelizer-cli -- run --stack stack.bdstack --in in/ --out out/
 ```
 
-`bedabelizer check --stack stack.bdstack` prints alerts. `bedabelizer ops` lists operations.
+`bedabelizer check --stack stack.bdstack` prints alerts. `bedabelizer ops` lists operations. `bedabelizer app ...` drives an open window once "Allow agents to control this app" is on (see [docs/AGENTS.md](docs/AGENTS.md)).
 
 ### Checks
 
 ```
-cargo test --manifest-path engine/Cargo.toml -p bedabelizer-core --lib
+cargo test --manifest-path engine/Cargo.toml --workspace
 cargo clippy --manifest-path engine/Cargo.toml --workspace --all-targets -- -D warnings
 ```
 
-From `app/`:
+From `app/`, after building the bridge (the tests drive the real engine):
 
 ```
 flutter analyze
@@ -585,20 +599,20 @@ flutter test
 
 ## Status
 
-The workspace is in place: a Rust workspace at `engine/` (`core`, `cli`, `bridge`) and a Flutter desktop app at `app/`. The engine runs a first batch from the command line. `bedabelizer run --stack <file.bdstack> --in <dir> --out <dir>` reads a folder and applies Resize, Crop, Flip, Set name, Set format, and Save.
+Built and tested:
 
-The macOS app launches into that same engine in-process. The window has the stack, the operation catalog, a preview, and a batch bar.
+- **Engine.** The stack model, typed data flow, alerts, undo, the per-line preview cache with reduced proxies and cancellation, folder, file and dropped-set runs, and `.bdstack` files. 215 native operations across all ten groups, and 6 OpenCV operations behind a build flag. PNG, JPEG, WebP (lossless), GIF, BMP, TIFF, TGA, ICO, QOI, PNM, OpenEXR and Radiance HDR, with EXIF orientation, EXIF and ICC kept on PNG, JPEG and WebP, and 16-bit kept through operations that only move pixels.
+- **Window** (macOS tested; Windows and Linux build from the same code). The stack with group icons, the catalog, options dialogs, the preview with drag and drop, folder browsing, dragged points and boxes, the selection tint and the eyedropper, and the batch bar with progress and cancel.
+- **Command line.** `bedabelizer run`, `check`, `ops`, and `bedabelizer app` to drive an open window.
+- **Agents.** `bedabelizer-mcp`, an MCP server with 16 tools, and a control socket in the window (see [Agents](#agents)).
 
-The README is the spec for the first version:
+Not built yet:
 
-- a Rust engine with the stack model, registry, typed data flow, alerts, preview cache and batch runner
-- a Flutter shell with the stack, `[+]` panel, options dialogs, preview and batch
-- the native operations in the catalog above, including Set name, Set format and Save
-- ImageMagick and ffmpeg operations appearing only when those tools are installed
-- ffmpeg as a format bridge when present
-- a command-line runner for stacks
-- an agent interface: a control socket in the app, `bedabelizer app` on the command line, and an MCP server
-- `.bdstack` save and load
+- The OpenCV operations are written but have not been built or tested against a real OpenCV install.
+- ImageMagick and ffmpeg backends, so their operations and extra formats (HEIC, JPEG XL, video stills, lossy WebP, AVIF) do not appear yet.
+- Release packaging: a debug run loads the engine library from `engine/target/debug`.
+- Dragging lines to reorder, a trash icon per line, and the angle, curve, range and font editors.
+- The control socket on Windows.
 
 Not in the first version: SVG, animated image editing (animated inputs use the first frame), a runtime plugin system, and any cloud feature.
 

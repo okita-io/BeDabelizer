@@ -12,6 +12,9 @@ pub enum ValueKind {
     String,
     Mask,
     ColorList,
+    PointList,
+    RectList,
+    LineList,
 }
 
 impl ValueKind {
@@ -25,6 +28,9 @@ impl ValueKind {
             Self::String => "string",
             Self::Mask => "mask",
             Self::ColorList => "colorlist",
+            Self::PointList => "pointlist",
+            Self::RectList => "rectlist",
+            Self::LineList => "linelist",
         }
     }
 }
@@ -106,6 +112,31 @@ impl Mask {
     }
 }
 
+/// A point in image pixels, used by point lists.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointF {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// A box in image pixels, used by box lists.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RectF {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// A line segment in image pixels, used by line lists.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LineF {
+    pub x1: f64,
+    pub y1: f64,
+    pub x2: f64,
+    pub y2: f64,
+}
+
 /// A value produced by a line.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -124,6 +155,9 @@ pub enum Value {
     String(String),
     Mask(Mask),
     ColorList(Vec<Rgba>),
+    PointList(Vec<PointF>),
+    RectList(Vec<RectF>),
+    LineList(Vec<LineF>),
 }
 
 impl Value {
@@ -137,6 +171,9 @@ impl Value {
             Self::String(_) => ValueKind::String,
             Self::Mask(_) => ValueKind::Mask,
             Self::ColorList(_) => ValueKind::ColorList,
+            Self::PointList(_) => ValueKind::PointList,
+            Self::RectList(_) => ValueKind::RectList,
+            Self::LineList(_) => ValueKind::LineList,
         }
     }
 }

@@ -35,6 +35,7 @@ pub fn register(ops: &mut Vec<Box<dyn Operation>>) {
         Edit::Specks,
         Edit::Largest,
         Edit::Opacity,
+        Edit::Scale,
         Edit::Union,
         Edit::Intersect,
         Edit::Subtract,
@@ -74,6 +75,7 @@ enum Edit {
     Specks,
     Largest,
     Opacity,
+    Scale,
     Union,
     Intersect,
     Subtract,
@@ -500,6 +502,7 @@ impl Operation for MaskEdit {
             Edit::Specks => ("sel_remove_specks", "Remove specks", "sel_clean"),
             Edit::Largest => ("sel_keep_largest", "Keep largest region", "sel_clean"),
             Edit::Opacity => ("sel_opacity", "Selection opacity", "sel_opacity"),
+            Edit::Scale => ("sel_scale", "Scale selection", "sel_scale"),
             Edit::Union => ("sel_union", "Combine selections (union)", "sel_combine"),
             Edit::Intersect => (
                 "sel_intersect",
@@ -549,6 +552,38 @@ impl Operation for MaskEdit {
                     "100 is unchanged. 0 clears the selection.",
                 ),
             ),
+            Edit::Scale => spec
+                .param(
+                    Param::percent("percent")
+                        .default_num(100.0)
+                        .limit(1.0, 1000.0)
+                        .label("Percent")
+                        .help(
+                            "100 is unchanged. Above 100 enlarges the selection around the anchor. Below 100 shrinks it toward the anchor. Pixels that land outside the canvas are cleared. Sampling is nearest, matching Scale.",
+                        ),
+                )
+                .param(
+                    Param::choices(
+                        "anchor",
+                        &[
+                            "selection",
+                            "top_left",
+                            "top",
+                            "top_right",
+                            "left",
+                            "center",
+                            "right",
+                            "bottom_left",
+                            "bottom",
+                            "bottom_right",
+                        ],
+                        "selection",
+                    )
+                    .label("Anchor")
+                    .help(
+                        "The pixel that stays put. \"selection\" is the center of the selected bounds. The other choices are canvas anchors.",
+                    ),
+                ),
             Edit::Union | Edit::Intersect | Edit::Subtract => spec.input(Slot::required("other", ValueKind::Mask)),
             Edit::Invert | Edit::Largest => spec,
         };
@@ -617,10 +652,78 @@ impl Operation for MaskEdit {
                     .map(|value| (f64::from(*value) * scale).round().clamp(0.0, 255.0) as u8)
                     .collect()
             }
+            Edit::Scale => {
+                let percent = ctx.f64("percent")?;
+                if percent <= 0.0 {
+                    return Err(EngineError::param("percent", "must be greater than zero"));
+                }
+                let anchor = scale_anchor(&mask.data, width, height, &ctx.string("anchor")?)?;
+                scale_mask(&mask.data, width, height, percent, anchor)
+            }
             Edit::Union | Edit::Intersect | Edit::Subtract => unreachable!(),
         };
         ctx.produce("mask", Value::Mask(Mask::new(width, height, data)?));
         Ok(())
+    }
+}
+
+/// Nearest-neighbor resample around the continuous point `anchor`. The canvas stays the
+/// same size. Uses the same mapping as image Scale, so the two line up.
+fn scale_mask(data: &[u8], width: u32, height: u32, percent: f64, anchor: (f64, f64)) -> Vec<u8> {
+    use crate::ops::scale_source;
+    if (percent - 100.0).abs() < f64::EPSILON {
+        return data.to_vec();
+    }
+    let (ax, ay) = anchor;
+    let factor = 100.0 / percent;
+    let columns: Vec<Option<u32>> = (0..width)
+        .map(|x| scale_source(x, ax, factor, width))
+        .collect();
+    let mut out = vec![0; data.len()];
+    for y in 0..height {
+        let Some(sy) = scale_source(y, ay, factor, height) else {
+            continue;
+        };
+        let row = (y * width) as usize;
+        let source = (sy * width) as usize;
+        for (x, sx) in columns.iter().enumerate() {
+            if let Some(sx) = sx {
+                out[row + x] = data[source + *sx as usize];
+            }
+        }
+    }
+    out
+}
+
+fn scale_anchor(data: &[u8], width: u32, height: u32, name: &str) -> Result<(f64, f64)> {
+    if name == "selection" {
+        return Ok(selection_anchor(data, width, height));
+    }
+    crate::ops::Anchor::parse(name).map(|anchor| anchor.point(width, height))
+}
+
+/// Exact center of the selected bounds. Pixels at half strength or more count, so the
+/// faint edge of a softened selection does not move it. A mask with no such pixel uses
+/// any selected pixel, and an empty mask uses the canvas center.
+fn selection_anchor(data: &[u8], width: u32, height: u32) -> (f64, f64) {
+    let bounds = |threshold: u8| {
+        let mut found: Option<(u32, u32, u32, u32)> = None;
+        for y in 0..height {
+            for x in 0..width {
+                if data[(y * width + x) as usize] < threshold {
+                    continue;
+                }
+                found = Some(match found {
+                    None => (x, y, x, y),
+                    Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+                });
+            }
+        }
+        found
+    };
+    match bounds(128).or_else(|| bounds(1)) {
+        Some((x0, y0, x1, y1)) => (f64::from(x0 + x1 + 1) / 2.0, f64::from(y0 + y1 + 1) / 2.0),
+        None => crate::ops::Anchor::Center.point(width, height),
     }
 }
 
@@ -1202,6 +1305,64 @@ mod tests {
     }
 
     #[test]
+    fn scale_keeps_the_canvas_and_grows_around_the_selection() {
+        let image = Image::from_rgba8(4, 1, [0, 0, 0, 255].repeat(4)).unwrap();
+        let produced = capture(image, |stack| {
+            let mut rect = Params::new();
+            rect.insert("rect", json!([1, 0, 1, 1]));
+            stack.insert_below("rect", rect);
+            stack.insert_below("select_rect", Params::new());
+            let mut same = Params::new();
+            same.insert("percent", json!(100));
+            stack.insert_below("sel_scale", same);
+            let mut bigger = Params::new();
+            bigger.insert("percent", json!(200));
+            stack.insert_below("sel_scale", bigger);
+            let mut from_right = Params::new();
+            from_right.insert("percent", json!(25));
+            from_right.insert("anchor", json!("bottom_right"));
+            stack.insert_below("sel_scale", from_right);
+        });
+        let found = masks(&produced);
+        assert_eq!(found[0].width, 4);
+        assert_eq!(found[1].data, vec![0, 255, 0, 0]);
+        // 200% of one pixel, kept centered on it: it cannot be two pixels and stay
+        // centered, so the boundary samples round toward the anchor.
+        assert_eq!(found[2].data, vec![255, 255, 255, 0]);
+        // A strong shrink toward the bottom-right corner leaves nothing a pixel center hits.
+        assert_eq!(found[3].data, vec![0, 0, 0, 0]);
+
+        // An even-width selection stays centered at any size.
+        let row = |lo: usize, hi: usize| -> Vec<u8> {
+            (0..12)
+                .map(|x| if (lo..=hi).contains(&x) { 255 } else { 0 })
+                .collect()
+        };
+        let four = row(4, 7);
+        let anchor = selection_anchor(&four, 12, 1);
+        assert_eq!(anchor, (6.0, 0.5));
+        assert_eq!(scale_mask(&four, 12, 1, 200.0, anchor), row(2, 9));
+        assert_eq!(scale_mask(&four, 12, 1, 300.0, anchor), row(0, 11));
+        assert_eq!(scale_mask(&four, 12, 1, 50.0, anchor), row(5, 6));
+        assert_eq!(
+            scale_mask(&four, 12, 1, 100.0, anchor),
+            four,
+            "100 percent is identity"
+        );
+
+        // The faint edge of a softened selection does not move the anchor.
+        let mut soft = four.clone();
+        soft[0] = 10;
+        assert_eq!(selection_anchor(&soft, 12, 1), (6.0, 0.5));
+        assert_eq!(selection_anchor(&[0, 10, 0], 3, 1), (1.5, 0.5));
+        assert_eq!(selection_anchor(&[0; 4], 2, 2), (1.0, 1.0));
+
+        // From the top-left corner, every pixel doubles, the corner one included.
+        let corner = scale_mask(&row(0, 1), 12, 1, 200.0, (0.0, 0.0));
+        assert_eq!(corner, row(0, 3));
+    }
+
+    #[test]
     fn delete_and_fill_follow_the_mask_and_a_missing_mask_alerts() {
         let image = Image::from_rgba8(1, 1, vec![0, 0, 0, 255]).unwrap();
         let mut stack = Stack::new();
@@ -1316,6 +1477,7 @@ mod tests {
             write: false,
             produced: std::collections::BTreeMap::new(),
             saved: None,
+            scale: 1.0,
         };
         assert_eq!(edit.run(&mut ctx).unwrap_err().code, ErrorCode::MaskStale);
     }

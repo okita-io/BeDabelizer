@@ -181,6 +181,9 @@ pub struct PreviewResult {
     /// the mask its input is bound to. The window tints these pixels so a selection can be
     /// seen. `None` when that line has nothing to do with a mask.
     pub mask: Option<crate::value::Mask>,
+    /// Point, line and box lists the last line rendered produced, in rendered pixels, so
+    /// the window can draw what a find operation found.
+    pub marks: Vec<Value>,
 }
 
 /// Render the source image with every enabled line up to and including `through`.
@@ -310,6 +313,11 @@ pub fn render(
         .len()
         .checked_sub(1)
         .and_then(|last| line_mask(stack, registry, &produced, last));
+    let marks = keys
+        .len()
+        .checked_sub(1)
+        .map(|last| line_marks(stack, &produced, last))
+        .unwrap_or_default();
     Ok(PreviewResult {
         image,
         source_width,
@@ -319,7 +327,30 @@ pub fn render(
         alerts,
         scale,
         mask,
+        marks,
     })
+}
+
+/// The point, line and box lists line `index` produced.
+fn line_marks(stack: &Stack, produced: &Produced, index: usize) -> Vec<Value> {
+    let Some(line) = stack.lines().get(index).filter(|line| line.enabled) else {
+        return Vec::new();
+    };
+    produced
+        .get(&line.id)
+        .map(|slots| {
+            slots
+                .values()
+                .filter(|value| {
+                    matches!(
+                        value,
+                        Value::PointList(_) | Value::LineList(_) | Value::RectList(_)
+                    )
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The mask line `index` made, or else the one its mask input reads.

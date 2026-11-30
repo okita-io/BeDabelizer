@@ -1005,7 +1005,7 @@ fn at(pixels: &[u8], width: u32, height: u32, x: i32, y: i32) -> [u8; 4] {
     ]
 }
 
-fn optional_mask<'a>(ctx: &'a Ctx<'_>) -> Result<Option<&'a Mask>> {
+pub(crate) fn optional_mask<'a>(ctx: &'a Ctx<'_>) -> Result<Option<&'a Mask>> {
     match ctx.inputs.get("mask") {
         Some(Value::Mask(mask)) => {
             if mask.is_stale(ctx.image.width(), ctx.image.height()) {
@@ -1025,7 +1025,7 @@ fn optional_mask<'a>(ctx: &'a Ctx<'_>) -> Result<Option<&'a Mask>> {
     }
 }
 
-fn blend(next: &mut [u8], source: &[u8], mask: Option<&Mask>) {
+pub(crate) fn blend(next: &mut [u8], source: &[u8], mask: Option<&Mask>) {
     let Some(mask) = mask else {
         return;
     };

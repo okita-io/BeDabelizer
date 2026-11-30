@@ -211,7 +211,7 @@ fn execute() -> bedabelizer_core::Result<ExitCode> {
             let stack = Stack::from_json(&text)?;
             let alerts = stack.alerts(
                 &builtin_registry(),
-                &bedabelizer_core::registry::Backends::native_only(),
+                &bedabelizer_core::registry::Backends::available(),
             );
             if alerts.is_empty() {
                 println!("no alerts");
@@ -226,8 +226,7 @@ fn execute() -> bedabelizer_core::Result<ExitCode> {
         Command::App { socket, action } => app_command(socket, action),
         Command::Ops => {
             println!("bedabelizer {}", version());
-            for spec in builtin_registry().list(bedabelizer_core::registry::Backends::native_only())
-            {
+            for spec in builtin_registry().list(bedabelizer_core::registry::Backends::available()) {
                 println!("{}\t{}", spec.id, spec.name);
             }
             Ok(ExitCode::SUCCESS)

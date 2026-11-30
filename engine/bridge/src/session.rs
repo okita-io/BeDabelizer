@@ -663,7 +663,12 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
             "app": "BeDabelizer",
             "version": bedabelizer_core::version(),
             "pid": std::process::id(),
-            "backends": { "native": true, "magick": false, "ffmpeg": false },
+            "backends": {
+                "native": true,
+                "magick": false,
+                "ffmpeg": false,
+                "opencv": Backends::available().opencv,
+            },
             "max_pixels": session.settings.max_pixels,
             "control": control_status(),
         })),
@@ -775,7 +780,7 @@ fn run_preview(job: &PreviewJob, cancel: &CancelToken) -> Result<Value, EngineEr
         &mut cache,
         &job.stack,
         &job.registry,
-        &Backends::native_only(),
+        &Backends::available(),
         &job.settings,
         &job.path,
         job.through,
@@ -817,6 +822,8 @@ fn run_preview(job: &PreviewJob, cancel: &CancelToken) -> Result<Value, EngineEr
         "selection": rendered.mask.is_some(),
         "selection_shown": tinted.is_some(),
         "scale": rendered.scale,
+        // What a find line found: points, lines and boxes in the line's own pixels.
+        "marks": bedabelizer_core::describe::marks_json(&rendered.marks, rendered.scale),
         "computed": rendered.computed,
         "cache_hit": rendered.resumed_after.is_some(),
         "skipped": rendered
@@ -833,7 +840,7 @@ fn state(session: &Session) -> Value {
     let mut value: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
     let alerts = session
         .stack
-        .alerts(&session.registry, &Backends::native_only());
+        .alerts(&session.registry, &Backends::available());
     // Which line feeds each input, so the window can say "fill from Color preset" instead of
     // a value quietly coming from somewhere else.
     if let Some(lines) = value["lines"].as_array_mut() {
@@ -878,7 +885,7 @@ fn state(session: &Session) -> Value {
 
 fn catalog(registry: &Registry) -> Vec<Value> {
     registry
-        .list(Backends::native_only())
+        .list(Backends::available())
         .iter()
         .map(bedabelizer_core::describe::spec_json)
         .collect()
@@ -1512,6 +1519,32 @@ mod tests {
         );
         let nothing = call_json(&mut session, json!({"op": "batch"}));
         assert_eq!(nothing["ok"], false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_find_line_sends_what_it_found_with_the_preview() {
+        let dir =
+            std::env::temp_dir().join(format!("bedabelizer-bridge-marks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_png(&dir.join("m.png"), 8, 6);
+        let mut session = Session::new();
+        call_json(
+            &mut session,
+            json!({"op": "insert", "fn": "find_regions", "params": {"find": "visible", "min_area": 1}}),
+        );
+        let shown = call_json(
+            &mut session,
+            json!({"op": "open_image", "path": dir.join("m.png")}),
+        );
+        assert_eq!(
+            shown["preview"]["marks"]["boxes"],
+            json!([[0.0, 0.0, 8.0, 6.0]])
+        );
+        assert_eq!(shown["preview"]["marks"]["points"], json!([]));
+        let info = call_json(&mut session, json!({"op": "info"}));
+        assert_eq!(info["backends"]["opencv"], cfg!(feature = "opencv"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:bedabelizer/engine.dart';
 import 'package:bedabelizer/eyedropper.dart';
 import 'package:bedabelizer/main.dart';
+import 'package:bedabelizer/marks.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -752,6 +753,48 @@ void main() {
       findsOneWidget,
       reason: 'the selection line takes it',
     );
+  });
+
+  testWidgets('what a find line found is drawn over the preview', (
+    tester,
+  ) async {
+    final engine = FfiEngine(background: false);
+    await engine.call({'op': 'new'});
+    await engine.call({'op': 'close_image'});
+    final root = Directory.systemTemp.createTempSync('bedabelizer-marks-');
+    // Left half dark, right half light.
+    final image = File('${root.path}/m.png')
+      ..writeAsBytesSync(
+        _pngRgba(40, 20, [
+          for (var i = 0; i < 800; i++)
+            ...(i % 40 < 20 ? [20, 20, 20, 255] : [230, 230, 230, 255]),
+        ]),
+      );
+    tester.view.physicalSize = const Size(1100, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      BeDabelizerApp(engine: FfiEngine(background: false)),
+    );
+    await _until(tester, find.text('Add an operation to start.'));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Image path'),
+      image.path,
+    );
+    await _until(tester, find.textContaining('40×20'));
+    expect(find.byKey(const Key('preview-marks')), findsNothing);
+    await _add(tester, 'find regions', 'Find regions');
+    await _until(tester, find.byKey(const Key('preview-marks')));
+    final paint = tester.widget<CustomPaint>(
+      find.byKey(const Key('preview-marks')),
+    );
+    final marks = (paint.painter! as MarksPainter).marks;
+    // The dark half is the one region found.
+    expect(marks.boxes, [const Rect.fromLTWH(0, 0, 20, 20)]);
+    expect(marks.points, isEmpty);
+    await engine.call({'op': 'new'});
+    root.deleteSync(recursive: true);
   });
 }
 

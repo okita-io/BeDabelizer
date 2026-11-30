@@ -62,6 +62,8 @@ pub struct Ctx<'a> {
     pub write: bool,
     pub produced: BTreeMap<String, Value>,
     pub saved: Option<SaveRecord>,
+    /// How much the image was reduced for a preview proxy. 1.0 for full size.
+    pub scale: f64,
 }
 
 impl Ctx<'_> {
@@ -191,6 +193,7 @@ pub(crate) fn run_lines(
             write,
             produced: BTreeMap::new(),
             saved: None,
+            scale,
         };
         let was_deep = ctx.image.is_rgba16();
         op.run(&mut ctx)?;

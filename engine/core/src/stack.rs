@@ -492,6 +492,7 @@ fn backend_name(backend: crate::registry::Backend) -> &'static str {
         crate::registry::Backend::Native => "the native engine",
         crate::registry::Backend::Magick => "ImageMagick",
         crate::registry::Backend::Ffmpeg => "ffmpeg",
+        crate::registry::Backend::OpenCv => "OpenCV (build the engine with --features opencv)",
     }
 }
 

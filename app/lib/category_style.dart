@@ -20,6 +20,7 @@ const categoryOrder = <String>[
   'Selection',
   'Color and tone',
   'Filters',
+  'Features',
   'Compositing',
   'Metadata',
   'Flow',
@@ -40,6 +41,11 @@ const _styles = <String, CategoryStyle>{
     'Color and tone',
   ),
   'Filters': CategoryStyle(Icons.blur_on, Color(0xFF8B5CF6), 'Filters'),
+  'Features': CategoryStyle(
+    Icons.center_focus_strong,
+    Color(0xFFEF4444),
+    'Features',
+  ),
   'Compositing': CategoryStyle(
     Icons.layers_outlined,
     Color(0xFF22C55E),

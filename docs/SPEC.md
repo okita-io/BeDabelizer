@@ -10,7 +10,7 @@ Words: **must** is required for the first release. **should** is wanted but can 
 | --- | --- |
 | Line | One operation in the stack, with an id, parameters, an enabled flag and optional input bindings. |
 | Stack | Ordered list of lines. The document. |
-| Value | A typed result a line produces for later lines: `Color`, `Point`, `Rect`, `Number`, `String`, `Mask`, `ColorList`. |
+| Value | A typed result a line produces for later lines: `Color`, `Point`, `Rect`, `Number`, `String`, `Mask`, `ColorList`, `PointList`, `LineList`, `RectList`. |
 | Slot | A named input or output of an operation. |
 | Binding | The link from an input slot to the line that produces its value. |
 | Alert | A reason a line cannot run. Has a stable code. |
@@ -211,8 +211,8 @@ OpSpec {
   id: string                // "crop_pct"
   name: string              // "Crop (percent)"
   family: string?           // "crop" groups variants in the panel
-  category: Category        // Geometry | Values | Selection | ColorTone | Filters | Compositing | Metadata | Flow | Output
-  backend: native | magick | ffmpeg
+  category: Category        // Geometry | Values | Selection | ColorTone | Filters | Features | Compositing | Metadata | Flow | Output
+  backend: native | magick | ffmpeg | opencv
   params: [Param]
   inputs: [Slot]            // { name, type, required }
   outputs: [Slot]           // { name, type }
