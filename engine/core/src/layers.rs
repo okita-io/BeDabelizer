@@ -2,9 +2,10 @@
 //!
 //! The source image is the `background` layer. `Open file` keeps another image
 //! under a name and does not change the canvas. `Create layer` adds a transparent
-//! layer the size of the canvas. `Set layer` chooses which layer the following
-//! operations edit. `Place` paints a named opened file onto the current layer,
-//! centered on the canvas unless the anchor says otherwise. The picture after
+//! layer the size of the canvas and selects it, so the following operations edit
+//! that layer. `Set layer` chooses another layer. `Place` paints a named opened
+//! file onto the current layer, centered on the canvas unless the anchor says
+//! otherwise. The picture after
 //! each line is the layers flattened, top layer over the background.
 
 use std::collections::{BTreeMap, HashSet};
@@ -161,6 +162,7 @@ impl LayerState {
             image: Some(transparent(width, height)?),
             touched: false,
         });
+        self.active = Some(self.layers.len() - 1);
         Ok(())
     }
 
@@ -325,7 +327,7 @@ impl Operation for CreateLayer {
         spec("create_layer", "Create layer").param(
             Param::text("name", "Layer")
                 .label("Name")
-                .help("A transparent layer the size of the canvas. Set layer selects it."),
+                .help("A transparent layer the size of the canvas. It becomes the layer that following operations edit."),
         )
     }
 
@@ -888,5 +890,25 @@ mod tests {
         assert_eq!(second.computed, 1);
         assert_eq!(second.image.pixel(1, 1), [0, 255, 255, 255]);
         assert_eq!(second.image.pixel(0, 0), [0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn deleting_an_ellipse_from_a_black_layer_reveals_the_background() {
+        let mut stack = Stack::new();
+        stack.insert_below("create_layer", params(&[("name", json!("Layer"))]));
+        stack.insert_below("set_layer", params(&[("layer", json!("Layer"))]));
+        stack.insert_below("rect", params(&[("rect", json!([0.0, 0.0, 8.0, 8.0]))]));
+        stack.insert_below("select_rect", Params::new());
+        stack.insert_below("color_preset", params(&[("color", json!("#000000ff"))]));
+        stack.insert_below("fill_selected_color", Params::new());
+        stack.insert_below("select_ellipse", Params::new());
+        stack.insert_below("delete_selected", Params::new());
+        let image = run(
+            &stack,
+            Image::from_rgba8(8, 8, [0, 255, 0, 255].repeat(64)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(image.pixel(4, 4), [0, 255, 0, 255], "the hole shows the photo");
+        assert_eq!(image.pixel(0, 0), [0, 0, 0, 255], "the layer stays black outside the circle");
     }
 }

@@ -399,7 +399,7 @@ Examples: Find regions â†’ Crop (box) crops to the largest object. Find faces â†
 | Operation | Variants | Notes |
 | --- | --- | --- |
 | Open file | | Keeps an image under a name. Does not replace the canvas. |
-| Create layer | | A transparent layer the size of the canvas. |
+| Create layer | | A transparent layer the size of the canvas. Following operations edit it. |
 | Set layer | | Following operations edit this layer. `background` is the base image. |
 | Place | | Paints an opened file onto the current layer. The default position is the center of the canvas. |
 | Add text | `String` param or `String` input | Font, size, color, anchor, offset, outline, shadow. |
@@ -410,7 +410,7 @@ Examples: Find regions â†’ Crop (box) crops to the largest object. Find faces â†
 | Blend with image | file | Blend modes: normal, multiply, screen, overlay, and others. |
 | Frame | | Border plus padding to an exact size. |
 
-Open file, then Create layer, then Set layer, then Place puts another image on its own layer. Later lines edit that layer until Set layer names `background`.
+Open file, then Create layer, then Place puts another image on its own layer. Create layer selects that layer, so later lines edit it until Set layer names `background`.
 
 ### Metadata
 
