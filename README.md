@@ -17,6 +17,29 @@ Licensed under the [MIT License](LICENSE).
 
 The stack is the document. Grow it, shorten it, reorder it, save it as a `.bdstack` file and reuse it on the next folder.
 
+## Example: a soft vignette
+
+`examples/vignette.bdstack` darkens the edges of a picture of any size. Open it with **Open stack**, or run it from the command line:
+
+```
+bedabelizer run --stack examples/vignette.bdstack --in frames/ --out vignettes/
+```
+
+![Before and after: a fire picture on the left, the same picture with soft black edges on the right.](docs/images/vignette-before-after.png)
+
+What each line does:
+
+| Line | Operation | Why |
+| --- | --- | --- |
+| 1-2 | Create layer `vignette`, Set layer `vignette` | A new layer on top of the picture, which the next lines edit. |
+| 3 | Select ellipse (pixels), center 256,256, radius 192 | The part to keep clear. |
+| 4 | Invert selection | Now everything outside the ellipse is selected. |
+| 5-6 | Color preset `#000000ff`, Fill selected (color) | The layer is black outside the ellipse and transparent inside. |
+| 7 | Blur (Gaussian, percent) 6.25 | The blur softens the edge of the black, so the vignette fades out. |
+| 8 | Save | Writes the picture with the layer flattened on top. |
+
+Every size in the stack is a percent: the ellipse is centered at 50%, 50% with radii of 37.5% of the width and height, and the blur radius is 6.25% of the shorter side. So the same stack fits a picture of any size, and on a wide picture the clear area becomes an oval. For a wider or narrower fade, change the blur percent. For a smaller or larger clear area, change the two radii.
+
 ## The stack
 
 The stack is an ordered list on the left of the window. One line is selected at a time and the preview follows it.
@@ -189,7 +212,7 @@ OpenCV is linked into the engine rather than called as a program, so it is chose
 
 The gear at the top right opens Settings.
 
-**Enable GPU** runs the heavy step of six operations on the graphics card: Blur (Gaussian), Blur (box), Sharpen, Sharpen (unsharp mask), Drop shadow and Glow. Settings names the GPU it found (Metal on macOS, Vulkan on Linux, Direct3D 12 on Windows) and lists those operations, and the catalog tags them **GPU**. It is off by default. Images under 512 × 512, and any image the GPU cannot take, stay on the CPU. A GPU result can differ from the CPU by one level in places, because the GPU rounds each pixel on its own. Measured on an Apple M4 with 24 images and a blur, unsharp and glow stack: 2.5 s → 0.7 s at 1600 × 1103, and 28 s → 3.8 s at 4000 × 2758.
+**Enable GPU** runs the heavy step of seven operations on the graphics card: Blur (Gaussian), Blur (Gaussian, percent), Blur (box), Sharpen, Sharpen (unsharp mask), Drop shadow and Glow. Settings names the GPU it found (Metal on macOS, Vulkan on Linux, Direct3D 12 on Windows) and lists those operations, and the catalog tags them **GPU**. It is off by default. Images under 512 × 512, and any image the GPU cannot take, stay on the CPU. A GPU result can differ from the CPU by one level in places, because the GPU rounds each pixel on its own. Measured on an Apple M4 with 24 images and a blur, unsharp and glow stack: 2.5 s → 0.7 s at 1600 × 1103, and 28 s → 3.8 s at 4000 × 2758.
 
 The same panel lists the optional components the app can download, each with its license, its size and a Download button. Nothing is downloaded until you read and accept the license. Every file is checked against a fixed SHA-256 before it is put in place, and **Remove** deletes it again.
 
@@ -352,7 +375,7 @@ All operations here take an optional `Mask`.
 
 | Operation | Variants | Notes |
 | --- | --- | --- |
-| Blur | Gaussian, box, motion, radial | |
+| Blur | Gaussian (pixels or percent), box, motion, radial | |
 | Sharpen | simple, unsharp mask | |
 | Denoise | median, bilateral | ImageMagick wavelet and ffmpeg `hqdn3d` variants when installed. |
 | Despeckle | | |

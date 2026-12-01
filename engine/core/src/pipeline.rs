@@ -222,7 +222,9 @@ pub(crate) fn run_lines(
         let scaled = scale_pixel_params(&spec.params, &line.params, scale);
         let line_id = line.id.clone();
         let (produced_now, saved_now, deep_before) =
-            if state.layers.is_engaged() && !is_layer_op(spec.id) {
+            // Save writes the picture the preview shows, all layers flattened, not the one
+            // layer that happens to be active.
+            if state.layers.is_engaged() && !is_layer_op(spec.id) && spec.id != "save" {
                 let mut working = state.layers.take_active();
                 let deep_before = working.is_rgba16();
                 let result = invoke(

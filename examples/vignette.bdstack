@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "lines": [
+    {
+      "id": "l1",
+      "fn": "create_layer",
+      "params": {
+        "name": "vignette"
+      },
+      "enabled": true
+    },
+    {
+      "id": "l2",
+      "fn": "set_layer",
+      "params": {
+        "layer": "vignette"
+      },
+      "enabled": true
+    },
+    {
+      "id": "l3",
+      "fn": "select_ellipse_pct",
+      "params": {
+        "point": [
+          50.0,
+          50.0
+        ],
+        "radius_x": 37.5,
+        "radius_y": 37.5,
+        "angle": 0.0
+      },
+      "enabled": true
+    },
+    {
+      "id": "l4",
+      "fn": "sel_invert",
+      "enabled": true
+    },
+    {
+      "id": "l5",
+      "fn": "color_preset",
+      "params": {
+        "color": "#000000ff"
+      },
+      "enabled": true
+    },
+    {
+      "id": "l6",
+      "fn": "fill_selected_color",
+      "enabled": true
+    },
+    {
+      "id": "l7",
+      "fn": "blur_gauss_pct",
+      "params": {
+        "radius": 6.25
+      },
+      "enabled": true
+    },
+    {
+      "id": "l8",
+      "fn": "save",
+      "params": {
+        "create_folders": true,
+        "if_exists": "skip",
+        "metadata": "keep"
+      },
+      "enabled": true
+    }
+  ]
+}

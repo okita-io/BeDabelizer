@@ -1824,6 +1824,7 @@ mod tests {
             gpu_ops,
             [
                 "blur_gauss",
+                "blur_gauss_pct",
                 "blur_box",
                 "sharpen_simple",
                 "sharpen_unsharp",

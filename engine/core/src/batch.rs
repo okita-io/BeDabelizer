@@ -1558,4 +1558,66 @@ mod tests {
         assert_eq!(run_batch(&req).unwrap_err().code, ErrorCode::Setup);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn save_writes_the_flattened_picture_when_a_layer_is_active() {
+        let root =
+            std::env::temp_dir().join(format!("bedabelizer-layer-save-{}", std::process::id()));
+        let input = root.join("in");
+        let output = root.join("out");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&input).unwrap();
+        let green = Image::from_rgba8(8, 8, [0, 255, 0, 255].repeat(64)).unwrap();
+        let format = FormatState {
+            format: OutputFormat::Png,
+            quality: 80,
+            lossless: false,
+            background: Rgba::new(255, 255, 255, 255),
+        };
+        std::fs::write(
+            input.join("a.png"),
+            crate::io::encode(&green, &format).unwrap(),
+        )
+        .unwrap();
+        // A black layer with a round hole, saved while that layer is the active one.
+        let stack = Stack::from_json(
+            r##"{"version": 1, "lines": [
+                {"id": "a", "fn": "create_layer", "params": {"name": "v"}},
+                {"id": "b", "fn": "set_layer", "params": {"layer": "v"}},
+                {"id": "c", "fn": "rect", "params": {"rect": [0, 0, 8, 8]}},
+                {"id": "d", "fn": "select_rect"},
+                {"id": "e", "fn": "color_preset", "params": {"color": "#000000ff"}},
+                {"id": "f", "fn": "fill_selected_color"},
+                {"id": "g", "fn": "select_ellipse"},
+                {"id": "h", "fn": "delete_selected"},
+                {"id": "s", "fn": "save", "params": {"if_exists": "overwrite"}}
+            ]}"##,
+        )
+        .unwrap();
+        let report = run_batch(&BatchRequest {
+            stack,
+            input,
+            output: output.clone(),
+            settings: Settings::default(),
+            recursive: false,
+            dry_run: false,
+            allow_no_save: false,
+            files: Vec::new(),
+            beside_sources: false,
+        })
+        .unwrap();
+        assert_eq!(report.written(), 1);
+        let (saved, _) = decode(&output.join("a.png"), &Settings::default()).unwrap();
+        assert_eq!(
+            saved.pixel(4, 4),
+            [0, 255, 0, 255],
+            "the hole shows the photo"
+        );
+        assert_eq!(
+            saved.pixel(0, 0),
+            [0, 0, 0, 255],
+            "the layer is black outside it"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

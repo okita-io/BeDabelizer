@@ -13,6 +13,7 @@ use crate::value::{Mask, Rgba, Value, ValueKind};
 pub fn register(ops: &mut Vec<Box<dyn Operation>>) {
     for kind in [
         Kind::Gauss,
+        Kind::GaussPct,
         Kind::Box,
         Kind::Motion,
         Kind::Radial,
@@ -43,6 +44,7 @@ struct Filter(Kind);
 #[derive(Clone, Copy)]
 enum Kind {
     Gauss,
+    GaussPct,
     Box,
     Motion,
     Radial,
@@ -88,6 +90,15 @@ impl Filter {
             Kind::Gauss => radius(
                 spec("blur_gauss", "Blur (Gaussian)", "blur"),
                 "0 is unchanged. Samples clamp to the edge.",
+            ),
+            Kind::GaussPct => spec("blur_gauss_pct", "Blur (Gaussian, percent)", "blur").param(
+                Param::percent("radius")
+                    .default_num(0.0)
+                    .limit(0.0, 50.0)
+                    .label("Radius")
+                    .help(
+                        "Percent of the shorter side. 0 is unchanged. Samples clamp to the edge.",
+                    ),
             ),
             Kind::Box => radius(
                 spec("blur_box", "Blur (box)", "blur"),
@@ -215,9 +226,13 @@ impl Operation for Filter {
     fn spec(&self) -> OpSpec {
         let spec = self.base_spec();
         match self.0 {
-            Kind::Gauss | Kind::Box | Kind::Sharpen | Kind::Unsharp | Kind::Shadow | Kind::Glow => {
-                spec.gpu()
-            }
+            Kind::Gauss
+            | Kind::GaussPct
+            | Kind::Box
+            | Kind::Sharpen
+            | Kind::Unsharp
+            | Kind::Shadow
+            | Kind::Glow => spec.gpu(),
             _ => spec,
         }
     }
@@ -230,6 +245,14 @@ impl Operation for Filter {
         let (mut next, out_w, out_h) = match self.0 {
             Kind::Gauss => {
                 let radius = ctx.f64("radius")?;
+                (
+                    colorwise(&source, |p| blur_gauss(p, width, height, radius)),
+                    width,
+                    height,
+                )
+            }
+            Kind::GaussPct => {
+                let radius = ctx.f64("radius")? / 100.0 * f64::from(width.min(height));
                 (
                     colorwise(&source, |p| blur_gauss(p, width, height, radius)),
                     width,
@@ -1112,6 +1135,34 @@ mod tests {
         )
         .unwrap()
         .image
+    }
+
+    #[test]
+    fn gaussian_blur_by_percent_matches_the_same_radius_in_pixels() {
+        // 10 wide by 20 tall: 10 percent of the shorter side is 1 pixel.
+        let mut pixels = vec![0u8; 10 * 20 * 4];
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        let at = (10 * 10 + 5) * 4;
+        pixels[at..at + 4].copy_from_slice(&[255, 255, 255, 255]);
+        let image = Image::from_rgba8(10, 20, pixels).unwrap();
+        let pct = run(image.clone(), |stack| {
+            let mut params = Params::new();
+            params.insert("radius", json!(10.0));
+            stack.insert_below("blur_gauss_pct", params);
+        });
+        let px = run(image.clone(), |stack| {
+            let mut params = Params::new();
+            params.insert("radius", json!(1.0));
+            stack.insert_below("blur_gauss", params);
+        });
+        assert_eq!(pct.to_rgba8_vec(), px.to_rgba8_vec());
+        assert_ne!(pct.to_rgba8_vec(), image.to_rgba8_vec(), "it blurred");
+        let same = run(image.clone(), |stack| {
+            stack.insert_below("blur_gauss_pct", Params::new());
+        });
+        assert_eq!(same.to_rgba8_vec(), image.to_rgba8_vec(), "0 is unchanged");
     }
 
     #[test]

@@ -336,7 +336,7 @@ All of these accept the optional `Mask` input and pass the "no mask" and "half m
 
 | Operation (ids) | Accept |
 | --- | --- |
-| Blur (`blur_gauss`, `blur_box`, `blur_motion`, `blur_radial`) | Radius 0 is identity. A single white pixel spreads to a symmetric kernel summing to the original value within 1 level. Border handling is edge-clamped and documented. Time is linear in image size. |
+| Blur (`blur_gauss`, `blur_gauss_pct`, `blur_box`, `blur_motion`, `blur_radial`) | Radius 0 is identity. `blur_gauss_pct` takes its radius as a percent of the shorter side, so it equals `blur_gauss` at that many pixels. A single white pixel spreads to a symmetric kernel summing to the original value within 1 level. Border handling is edge-clamped and documented. Time is linear in image size. |
 | Sharpen (`sharpen_simple`, `sharpen_unsharp`) | Amount 0 is identity. A flat image is unchanged. |
 | Denoise (`denoise_median`, `denoise_bilateral`) | Median removes isolated single-pixel noise on a fixture. |
 | Despeckle, Edge detect (`edge_sobel`, `edge_laplacian`), Emboss, Pixelate | Flat image gives zero edges. Pixelate output has constant blocks of the requested size. |
