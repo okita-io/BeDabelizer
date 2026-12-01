@@ -576,10 +576,14 @@ fn make_executable(path: &Path) -> Result<()> {
         let _ = Command::new("xattr")
             .args(["-d", "com.apple.quarantine"])
             .arg(path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .status();
         let _ = Command::new("codesign")
             .args(["--force", "--sign", "-"])
             .arg(path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .status();
     }
     Ok(())

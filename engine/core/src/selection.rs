@@ -18,6 +18,9 @@ pub fn register(ops: &mut Vec<Box<dyn Operation>>) {
     ops.push(Box::new(SelectColor));
     ops.push(Box::new(SelectShape(false)));
     ops.push(Box::new(SelectShape(true)));
+    for kind in EllipseKind::ALL {
+        ops.push(Box::new(SelectEllipse(kind)));
+    }
     ops.push(Box::new(SelectTransparent));
     ops.push(Box::new(SelectBrightness));
     ops.push(Box::new(SelectChannel));
@@ -341,6 +344,142 @@ impl Operation for SelectShape {
                 };
                 if inside {
                     data[(row * width + col) as usize] = 255;
+                }
+            }
+        }
+        ctx.produce("mask", Value::Mask(Mask::new(width, height, data)?));
+        Ok(())
+    }
+}
+
+/// An ellipse around a center: pixel or percent radii, or a center taken from a point.
+#[derive(Clone, Copy)]
+enum EllipseKind {
+    Pixels,
+    Percent,
+    PointPixels,
+    PointPercent,
+}
+
+impl EllipseKind {
+    const ALL: [Self; 4] = [
+        Self::Pixels,
+        Self::Percent,
+        Self::PointPixels,
+        Self::PointPercent,
+    ];
+
+    fn takes_point(self) -> bool {
+        matches!(self, Self::PointPixels | Self::PointPercent)
+    }
+
+    fn percent(self) -> bool {
+        matches!(self, Self::Percent | Self::PointPercent)
+    }
+}
+
+struct SelectEllipse(EllipseKind);
+
+impl Operation for SelectEllipse {
+    fn spec(&self) -> OpSpec {
+        let (id, name) = match self.0 {
+            EllipseKind::Pixels => ("select_ellipse_px", "Select ellipse (pixels)"),
+            EllipseKind::Percent => ("select_ellipse_pct", "Select ellipse (percent)"),
+            EllipseKind::PointPixels => {
+                ("select_ellipse_point_px", "Select ellipse from point (pixels)")
+            }
+            EllipseKind::PointPercent => (
+                "select_ellipse_point_pct",
+                "Select ellipse from point (percent)",
+            ),
+        };
+        let mut spec = mask_out(self::spec(id, name, "select_ellipse"));
+        if self.0.takes_point() {
+            spec = spec.input(Slot::required("point", ValueKind::Point));
+        } else if self.0.percent() {
+            spec = spec.param(
+                Param::point("point", [50.0, 50.0])
+                    .label("Center")
+                    .help("Center, as a percent of the width and height."),
+            );
+        } else {
+            spec = spec.param(
+                Param::point("point", [0.0, 0.0])
+                    .pixels()
+                    .label("Center")
+                    .help("Center, in pixels."),
+            );
+        }
+        let radii = if self.0.percent() {
+            (
+                Param::percent("radius_x")
+                    .default_num(50.0)
+                    .limit(0.0, 1000.0)
+                    .label("Radius X")
+                    .help("Horizontal radius as a percent of the width. 0 selects nothing."),
+                Param::percent("radius_y")
+                    .default_num(50.0)
+                    .limit(0.0, 1000.0)
+                    .label("Radius Y")
+                    .help("Vertical radius as a percent of the height. 0 selects nothing."),
+            )
+        } else {
+            (
+                Param::int("radius_x")
+                    .default_int(0)
+                    .limit(0.0, 100_000.0)
+                    .pixels()
+                    .label("Radius X")
+                    .help("Horizontal radius in pixels. 0 selects nothing."),
+                Param::int("radius_y")
+                    .default_int(0)
+                    .limit(0.0, 100_000.0)
+                    .pixels()
+                    .label("Radius Y")
+                    .help("Vertical radius in pixels. 0 selects nothing."),
+            )
+        };
+        spec.param(radii.0).param(radii.1).param(
+            Param::angle("angle").label("Rotation").help(
+                "Degrees clockwise. 0 keeps the x radius horizontal and the y radius vertical.",
+            ),
+        )
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
+        let width = ctx.image.width();
+        let height = ctx.image.height();
+        let (cx, cy) = if self.0.takes_point() {
+            require_point(ctx)?
+        } else {
+            let point = ctx.numbers("point", 2)?;
+            (point[0], point[1])
+        };
+        let (mut rx, mut ry) = (ctx.f64("radius_x")?.max(0.0), ctx.f64("radius_y")?.max(0.0));
+        let (mut cx, mut cy) = (cx, cy);
+        if self.0.percent() {
+            // A point parameter is a percent. A point from a line above is already in pixels.
+            if !self.0.takes_point() {
+                cx = cx / 100.0 * f64::from(width);
+                cy = cy / 100.0 * f64::from(height);
+            }
+            rx = rx / 100.0 * f64::from(width);
+            ry = ry / 100.0 * f64::from(height);
+        }
+        let angle = ctx.f64("angle")?.to_radians();
+        let (sin, cos) = angle.sin_cos();
+        let mut data = vec![0; (width * height) as usize];
+        if rx > 0.0 && ry > 0.0 {
+            for row in 0..height {
+                for col in 0..width {
+                    let dx = f64::from(col) + 0.5 - cx;
+                    let dy = f64::from(row) + 0.5 - cy;
+                    // Undo a clockwise rotation so the radii stay on x and y.
+                    let x = dx * cos + dy * sin;
+                    let y = -dx * sin + dy * cos;
+                    if (x / rx) * (x / rx) + (y / ry) * (y / ry) <= 1.0 {
+                        data[(row * width + col) as usize] = 255;
+                    }
                 }
             }
         }
@@ -1125,6 +1264,20 @@ fn require_color(ctx: &Ctx<'_>, slot: &str) -> Result<Rgba> {
     }
 }
 
+fn require_point(ctx: &Ctx<'_>) -> Result<(f64, f64)> {
+    match ctx.inputs.get("point") {
+        Some(Value::Point { x, y }) => Ok((*x, *y)),
+        Some(_) => Err(EngineError::new(
+            ErrorCode::BindingBroken,
+            "the center is not a point",
+        )),
+        None => Err(EngineError::new(
+            ErrorCode::NoProducer,
+            "the center needs a point from a line above",
+        )),
+    }
+}
+
 fn require_rect(ctx: &Ctx<'_>) -> Result<(f64, f64, f64, f64)> {
     match ctx.inputs.get("rect") {
         Some(Value::Rect {
@@ -1533,5 +1686,82 @@ mod tests {
             .collect();
         assert!(sharp[..7].iter().all(|value| *value == 255));
         assert!(sharp[9..].iter().all(|value| *value == 0));
+    }
+
+    fn ellipse_mask(image: Image, func: &str, params: Params) -> Vec<u8> {
+        let produced = capture(image, |stack| {
+            stack.insert_below(func, params);
+        });
+        produced
+            .values()
+            .find_map(|slots| match slots.get("mask") {
+                Some(Value::Mask(mask)) => Some(mask.data.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{func} did not produce a mask"))
+    }
+
+    #[test]
+    fn an_ellipse_uses_its_radii_and_a_clockwise_rotation_swaps_them() {
+        let canvas = Image::from_rgba8(64, 64, [1, 1, 1, 255].repeat(64 * 64)).unwrap();
+        let mut params = Params::new();
+        params.insert("point", json!([50.0, 50.0]));
+        params.insert("radius_x", json!(50.0));
+        params.insert("radius_y", json!(50.0));
+        let mask = ellipse_mask(canvas, "select_ellipse_pct", params);
+        let selected = mask.iter().filter(|value| **value == 255).count() as f64;
+        let area = std::f64::consts::PI * 32.0 * 32.0;
+        assert!(
+            (selected - area).abs() / area <= 0.01,
+            "ellipse covers {selected}, area {area:.1}"
+        );
+
+        let square = Image::from_rgba8(80, 80, [1, 1, 1, 255].repeat(80 * 80)).unwrap();
+        let mut flat = Params::new();
+        flat.insert("point", json!([40.0, 40.0]));
+        flat.insert("radius_x", json!(30));
+        flat.insert("radius_y", json!(8));
+        flat.insert("angle", json!(0.0));
+        let mut turned = flat.clone();
+        turned.insert("angle", json!(90.0));
+        let flat = ellipse_mask(square.clone(), "select_ellipse_px", flat);
+        let turned = ellipse_mask(square, "select_ellipse_px", turned);
+        let at = |mask: &[u8], x: u32, y: u32| mask[(y * 80 + x) as usize];
+        assert_eq!(at(&flat, 60, 40), 255);
+        assert_eq!(at(&flat, 40, 60), 0);
+        assert_eq!(at(&turned, 60, 40), 0);
+        assert_eq!(at(&turned, 40, 60), 255);
+    }
+
+    #[test]
+    fn an_ellipse_from_point_uses_that_point_as_its_center() {
+        let canvas = Image::from_rgba8(40, 40, [1, 1, 1, 255].repeat(40 * 40)).unwrap();
+        let produced = capture(canvas, |stack| {
+            let mut point = Params::new();
+            point.insert("point", json!([8.0, 12.0]));
+            stack.insert_below("point", point);
+            let mut ellipse = Params::new();
+            ellipse.insert("radius_x", json!(25.0));
+            ellipse.insert("radius_y", json!(10.0));
+            stack.insert_below("select_ellipse_point_pct", ellipse);
+        });
+        let mask = produced
+            .values()
+            .find_map(|slots| match slots.get("mask") {
+                Some(Value::Mask(mask)) => Some(mask.data.clone()),
+                _ => None,
+            })
+            .expect("ellipse mask");
+        // 25 percent of 40 is 10 pixels wide; 10 percent is 4 pixels tall.
+        assert_eq!(mask[(12 * 40 + 8) as usize], 255);
+        assert_eq!(mask[(12 * 40 + 30) as usize], 0);
+
+        let mut stack = Stack::new();
+        stack.insert_below("select_ellipse_point_px", Params::new());
+        let alerts = stack.alerts(&builtin_registry(), &Backends::native_only());
+        assert!(
+            alerts.iter().any(|alert| alert.code == ErrorCode::NoProducer),
+            "{alerts:?}"
+        );
     }
 }

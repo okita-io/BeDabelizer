@@ -339,9 +339,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
                       '${memory == null ? '' : ' This computer has ${(memory / (1 << 30)).round()} GB of memory; Auto uses BiRefNet from 16 GB and BiRefNet Lite below that.'}',
                       style: theme.textTheme.bodySmall,
                     ),
-                    for (final component in _list(status['components']).where(
-                      (component) => component['group'] != 'Video',
-                    ))
+                    for (final component in _list(
+                      status['components'],
+                    ).where((component) => component['group'] != 'Video'))
                       _component(component),
                     if (status['coreml_supported'] == true)
                       SwitchListTile(

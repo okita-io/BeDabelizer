@@ -94,7 +94,7 @@ The preview on the right shows the open image through the stack, down to the sel
 - **Open by dragging.** Drop an image on the window to preview it. Drop a folder to browse it from its first image. Drop a file on the **Input path** field to use that file's folder as the input.
 - **Paste.** ⌘V (Ctrl+V on Windows and Linux), or the clipboard button at the top, opens what the clipboard holds: image files copied in the file manager, as if they were dropped, or a picture such as a screenshot, which is kept as a temporary PNG named `pasted-<date>-<time>.png`. A text field with the cursor keeps ⌘V for itself.
 - **Save image.** **Save image**, beside **Run**, saves the open image through the whole stack to a file you pick, at full size. The format follows the extension (PNG, JPEG, WebP, TIFF and the other formats listed below). Save lines in the stack do not run, and a line with an alert is skipped and named. This is how a pasted picture is kept once it is edited. With a video open, the button is **Save frame** and writes the frame on screen, after the stack.
-- **Video.** Open an mp4, mov, mkv, webm or similar file and a slider sits under the preview, with a frame counter. ← and → move one frame at a time. ffmpeg has to be installed. If it is missing, a warning says so and points to Settings.
+- **Video.** Open an mp4, mov, mkv, webm or similar file and a slider sits under the preview, with a frame counter. ← and → move one frame at a time. ffmpeg has to be installed. If it is missing, a warning says so. **Settings** downloads ffmpeg after you accept its license. ImageMagick and OpenCV are not installed from Settings.
 - **Browse a folder.** ← and → step to the previous and next image, in the order a run uses them, when the open file is not a video. Before the first image comes the last, and after the last comes the first.
 - **Run a few images.** Drop several images at once to browse just those. A chip in the batch bar shows how many there are, and **Run** processes only those images (see [Batch](#batch)).
 - **Points.** When the selected line has a point, such as Point or Color from coordinate, a crosshair marks it. Drag the crosshair to move the point. A point outside the picture is pinned to the edge and labelled as outside.
@@ -273,6 +273,7 @@ The catalog below is the target for the first releases. "Variants" are separate 
 | --- | --- | --- | --- |
 | Select color range | RGB, HSV, Lab distance; whole image or connected region | `Color` | `Mask` |
 | Select box | rectangle, ellipse | `Rect` | `Mask` |
+| Select ellipse | pixels or percent; from a point; x radius, y radius, clockwise rotation | `Point` for the from-point variants | `Mask` |
 | Select transparent | alpha below a threshold | | `Mask` |
 | Select by brightness | `Range` | | `Mask` |
 | Select by channel | red, green, blue, alpha, hue, saturation; `Range` | | `Mask` |
