@@ -286,6 +286,7 @@ These rules fix behavior that is easy to get wrong. Each has a matching test in 
 | Skip if | Evaluated at its position, ends the run for that file. Lines after it do not run. |
 | Reduce colors | Output has at most N distinct colors. Dither off yields no dithering noise. |
 | Grayscale (luminance) | Rec. 709 luma in linear light. |
+| Video | Opening a video (with ffmpeg installed) shows one frame. A slider and ← / → choose the frame. Save writes that frame after the stack. |
 | Layers | The source image is the `background` layer. `Open file` stores an image under a name and leaves the canvas unchanged. `Create layer` adds a transparent layer the size of the canvas. `Set layer` chooses which layer later operations edit; `background` selects the base image. `Place` paints a named opened file onto the current layer, centered on the canvas by default. The preview and `Save` show the layers flattened, top layer over the background. A geometry change on the background refits the other layers from the top-left. Compositing layers produces an 8-bit image. |
 
 ## 7. Stack file schema

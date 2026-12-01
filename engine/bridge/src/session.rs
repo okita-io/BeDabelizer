@@ -160,6 +160,7 @@ pub fn call(request: &str) -> String {
         ("batch", Some(value)) => return call_batch(value),
         ("preview", Some(value)) => return call_preview(value),
         ("open_image", Some(value)) => return call_open_image(value),
+        ("video_frame", Some(value)) => return call_video_frame(value),
         ("export_image", Some(value)) => return call_export_image(value),
         ("wait_change", Some(value)) => {
             let since = value.get("since").and_then(Value::as_u64).unwrap_or(0);
@@ -362,6 +363,50 @@ fn export_image(job: &PreviewJob, path: &std::path::Path) -> Result<Value, Engin
             .map(|alert| alert.line_id.clone())
             .collect::<Vec<_>>(),
     }))
+}
+
+/// Read one frame of a video and open it as the picture, so the stack and Save
+/// apply to that frame. The reply also names the video and where the frame sits.
+fn call_video_frame(value: &Value) -> String {
+    let source = match required_str(value, "path") {
+        Ok(path) => PathBuf::from(path),
+        Err(err) => return fail(err),
+    };
+    let requested = value.get("frame").and_then(Value::as_u64).unwrap_or(0);
+    let ffmpeg = {
+        let session = lock_session();
+        session.settings.ffmpeg_path.clone()
+    };
+    let info = match bedabelizer_core::video::probe(&source, ffmpeg.as_deref()) {
+        Ok(info) => info,
+        Err(err) => return fail(err),
+    };
+    let index = u32::try_from(requested)
+        .unwrap_or(u32::MAX)
+        .min(info.frames.saturating_sub(1));
+    let frame_path =
+        match bedabelizer_core::video::cached_frame(&source, index, &info, ffmpeg.as_deref()) {
+            Ok(path) => path,
+            Err(err) => return fail(err),
+        };
+    let mut request = value.clone();
+    if let Some(map) = request.as_object_mut() {
+        map.insert("path".to_owned(), json!(frame_path.display().to_string()));
+    }
+    let opened = call_open_image(&request);
+    let mut response: Value =
+        serde_json::from_str(&opened).unwrap_or_else(|_| json!({ "ok": false }));
+    if response.get("ok").and_then(Value::as_bool) == Some(true) {
+        response["video"] = json!({
+            "path": source.display().to_string(),
+            "frame": index,
+            "frames": info.frames,
+            "fps": info.fps,
+            "width": info.width,
+            "height": info.height,
+        });
+    }
+    response.to_string()
 }
 
 fn call_open_image(value: &Value) -> String {

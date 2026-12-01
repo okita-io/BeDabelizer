@@ -37,6 +37,7 @@ pub mod settings;
 pub mod stack;
 mod subject;
 pub mod value;
+pub mod video;
 
 mod values;
 #[cfg(test)]

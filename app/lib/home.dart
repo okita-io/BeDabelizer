@@ -8,6 +8,7 @@ import 'package:bedabelizer/engine.dart';
 import 'package:bedabelizer/eyedropper.dart';
 import 'package:bedabelizer/marks.dart';
 import 'package:bedabelizer/settings_panel.dart';
+import 'package:bedabelizer/video_bar.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -67,6 +68,14 @@ class _HomePageState extends State<HomePage> {
   // True when the images being browsed were dropped as a set. They are then what a run
   // processes, and with no output folder each result is saved beside its original.
   bool _pickedList = false;
+  // A video is open: the engine's image is one frame of it, and the slider chooses which.
+  String? _videoPath;
+  int _videoFrame = 0;
+  int _videoFrames = 0;
+  // The frame under the pointer while the slider is dragged, before that frame is loaded.
+  int? _videoScrub;
+  int? _videoWanted;
+  bool _videoLoading = false;
   final FocusNode _focus = FocusNode(debugLabel: 'window');
   bool _dragging = false;
   // Set while the user picks a color from the preview for an options dialog.
@@ -100,6 +109,11 @@ class _HomePageState extends State<HomePage> {
   List<Map<String, dynamic>> get _alerts => _maps(_state['alerts']);
 
   int? get _selection => (_state['selection'] as num?)?.toInt();
+
+  /// The open file is a video and ffmpeg is not installed.
+  bool get _ffmpegWarning =>
+      _banner != null &&
+      _banner!.contains('ffmpeg is required to read a video file');
 
   /// Settings and component downloads. A download can add operations to the catalog and
   /// clear alerts, so the catalog and preview are read again afterwards.
@@ -417,7 +431,15 @@ class _HomePageState extends State<HomePage> {
         _pickedList = false;
       }
     }
-    setState(() => _busy = true);
+    if (_looksLikeVideo(path)) {
+      await _openVideo(path, 0);
+      _openingPath = null;
+      return;
+    }
+    setState(() {
+      _clearVideo();
+      _busy = true;
+    });
     final seq = ++_previewSeq;
     final response = await _call({
       'op': 'open_image',
@@ -428,6 +450,117 @@ class _HomePageState extends State<HomePage> {
     _openingPath = null;
     if (mounted) {
       setState(() => _busy = false);
+    }
+  }
+
+  /// Video extensions opened as a frame sequence. The engine still checks the contents.
+  static const _videoExtensions = {
+    'mp4',
+    'mov',
+    'm4v',
+    'mkv',
+    'webm',
+    'avi',
+    'mpg',
+    'mpeg',
+    'wmv',
+    'flv',
+  };
+
+  bool _looksLikeVideo(String path) {
+    final dot = path.lastIndexOf('.');
+    return dot >= 0 &&
+        _videoExtensions.contains(path.substring(dot + 1).toLowerCase());
+  }
+
+  void _clearVideo() {
+    _videoPath = null;
+    _videoFrame = 0;
+    _videoFrames = 0;
+    _videoScrub = null;
+    _videoWanted = null;
+  }
+
+  /// Open [path] and show frame [frame] (0 is the first). The stack then edits that frame.
+  Future<void> _openVideo(String path, int frame) async {
+    _focus.requestFocus();
+    setState(() {
+      _videoPath = path;
+      _videoScrub = null;
+      _busy = true;
+    });
+    final seq = ++_previewSeq;
+    final response = await _call({
+      'op': 'video_frame',
+      'path': path,
+      'frame': frame,
+      'quality': 'proxy',
+    });
+    await _finishPreview(seq, response);
+    if (!mounted) {
+      return;
+    }
+    final video = response?['video'];
+    setState(() {
+      _busy = false;
+      if (video is Map) {
+        _videoPath = video['path'] as String? ?? path;
+        _videoFrame = (video['frame'] as num?)?.toInt() ?? frame;
+        _videoFrames = (video['frames'] as num?)?.toInt() ?? 0;
+      } else {
+        _clearVideo();
+      }
+    });
+  }
+
+  /// Show another frame of the open video. Repeated calls keep only the latest frame.
+  Future<void> _showFrame(int frame) async {
+    final path = _videoPath;
+    final count = _videoFrames;
+    if (path == null || count < 1) {
+      return;
+    }
+    final index = frame.clamp(0, count - 1);
+    if (index == _videoFrame && _videoWanted == null && !_videoLoading) {
+      return;
+    }
+    setState(() {
+      _videoFrame = index;
+      _videoScrub = null;
+    });
+    _videoWanted = index;
+    if (_videoLoading) {
+      return;
+    }
+    _videoLoading = true;
+    try {
+      while (mounted && _videoWanted != null) {
+        final next = _videoWanted!;
+        _videoWanted = null;
+        final seq = ++_previewSeq;
+        setState(() => _busy = true);
+        final response = await _call({
+          'op': 'video_frame',
+          'path': path,
+          'frame': next,
+          'quality': 'proxy',
+        });
+        await _finishPreview(seq, response);
+        if (!mounted || seq != _previewSeq) {
+          continue;
+        }
+        final video = response?['video'];
+        if (video is Map) {
+          setState(() {
+            _videoFrame = (video['frame'] as num?)?.toInt() ?? next;
+          });
+        }
+      }
+    } finally {
+      _videoLoading = false;
+      if (mounted) {
+        setState(() => _busy = false);
+      }
     }
   }
 
@@ -552,6 +685,11 @@ class _HomePageState extends State<HomePage> {
       await _handleDrop(images);
       return;
     }
+    final videos = files.where(_looksLikeVideo).toList();
+    if (videos.isNotEmpty) {
+      await _openImagePath(videos.first);
+      return;
+    }
     final bytes = await Pasteboard.image;
     if (!mounted) {
       return;
@@ -577,16 +715,30 @@ class _HomePageState extends State<HomePage> {
 
   /// Save the open image through the whole stack to a file the user picks. The format
   /// follows the file's extension. This is how a pasted image is kept after editing.
+  /// With a video open, it saves the frame on screen.
   Future<void> _saveImage() async {
     final source = _state['image'] as String?;
     if (source == null) {
       return;
     }
-    final name = source.split(RegExp(r'[\\/]')).last;
-    final dot = name.lastIndexOf('.');
-    final stem = dot > 0 ? name.substring(0, dot) : name;
+    final video = _videoPath;
+    final String suggested;
+    if (video != null && _videoFrames > 0) {
+      final videoName = video.split(RegExp(r'[\\/]')).last;
+      final videoDot = videoName.lastIndexOf('.');
+      final videoStem = videoDot > 0
+          ? videoName.substring(0, videoDot)
+          : videoName;
+      final number = (_videoFrame + 1).toString().padLeft(4, '0');
+      suggested = '$videoStem-frame-$number.png';
+    } else {
+      final name = source.split(RegExp(r'[\\/]')).last;
+      final dot = name.lastIndexOf('.');
+      final stem = dot > 0 ? name.substring(0, dot) : name;
+      suggested = '$stem-edited.png';
+    }
     final location = await getSaveLocation(
-      suggestedName: '$stem-edited.png',
+      suggestedName: suggested,
       acceptedTypeGroups: const [
         XTypeGroup(label: 'PNG', extensions: ['png']),
         XTypeGroup(label: 'JPEG', extensions: ['jpg', 'jpeg']),
@@ -635,7 +787,7 @@ class _HomePageState extends State<HomePage> {
       unawaited(_finishPicking(null));
       return KeyEventResult.handled;
     }
-    if (event is KeyUpEvent || _folderImages.length < 2) {
+    if (event is KeyUpEvent) {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
@@ -654,6 +806,19 @@ class _HomePageState extends State<HomePage> {
     final typing = FocusManager.instance.primaryFocus?.context
         ?.findAncestorWidgetOfExactType<EditableText>();
     if (typing != null) {
+      return KeyEventResult.ignored;
+    }
+    // A video uses the arrows to move one frame. A folder of stills uses them to
+    // move one file.
+    if (_videoPath != null && _videoFrames > 1) {
+      unawaited(
+        _showFrame(
+          _videoFrame + (key == LogicalKeyboardKey.arrowRight ? 1 : -1),
+        ),
+      );
+      return KeyEventResult.handled;
+    }
+    if (_folderImages.length < 2) {
       return KeyEventResult.ignored;
     }
     unawaited(_step(key == LogicalKeyboardKey.arrowRight ? 1 : -1));
@@ -699,6 +864,11 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final images = paths.where(_looksLikeImage).toList();
+    final videos = paths.where(_looksLikeVideo).toList();
+    if (images.isEmpty && videos.isNotEmpty) {
+      await _openImagePath(videos.first);
+      return;
+    }
     if (images.length > 1) {
       await _openImageList(images);
       return;
@@ -714,7 +884,7 @@ class _HomePageState extends State<HomePage> {
     }
     setState(
       () => _banner =
-          'Drop an image file (PNG, JPEG, WebP, TIFF, ...) to preview it.',
+          'Drop an image or a video (PNG, JPEG, MP4, MOV, ...) to preview it.',
     );
   }
 
@@ -734,6 +904,10 @@ class _HomePageState extends State<HomePage> {
             'tiff',
             'tga',
           ],
+        ),
+        XTypeGroup(
+          label: 'videos',
+          extensions: ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'avi'],
         ),
       ],
     );
@@ -1061,8 +1235,29 @@ class _HomePageState extends State<HomePage> {
                     children: [
                       if (_banner != null)
                         MaterialBanner(
+                          key: const Key('banner'),
+                          backgroundColor: _ffmpegWarning
+                              ? Theme.of(context).colorScheme.tertiaryContainer
+                              : null,
+                          leading: _ffmpegWarning
+                              ? Icon(
+                                  Icons.warning_amber_rounded,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onTertiaryContainer,
+                                )
+                              : null,
                           content: Text(_banner!),
                           actions: [
+                            if (_ffmpegWarning)
+                              TextButton(
+                                key: const Key('banner-settings'),
+                                onPressed: () {
+                                  setState(() => _banner = null);
+                                  unawaited(_openSettings());
+                                },
+                                child: const Text('Settings'),
+                              ),
                             TextButton(
                               onPressed: () => setState(() => _banner = null),
                               child: const Text('Dismiss'),
@@ -1238,7 +1433,9 @@ class _HomePageState extends State<HomePage> {
                         onPressed: _state['image'] != null && !_busy
                             ? _saveImage
                             : null,
-                        child: const Text('Save image'),
+                        child: Text(
+                          _videoPath == null ? 'Save image' : 'Save frame',
+                        ),
                       ),
                       const SizedBox(width: 8),
                       FilledButton(
@@ -1468,6 +1665,15 @@ class _HomePageState extends State<HomePage> {
 
   /// The open image's file name, for the title above the preview.
   String? _imageName() {
+    final video = _videoPath;
+    if (video != null && video.isNotEmpty) {
+      final name = video.split(RegExp(r'[\\/]')).last;
+      if (_videoFrames > 0) {
+        final shown = (_videoScrub ?? _videoFrame) + 1;
+        return '$name · frame $shown of $_videoFrames';
+      }
+      return name;
+    }
     final path = _state['image'] as String?;
     if (path == null || path.isEmpty) {
       return null;
@@ -1914,7 +2120,7 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
             child: _PathField(
               label: 'Image path',
-              value: _state['image'] as String?,
+              value: _videoPath ?? _state['image'] as String?,
               onChanged: (value) => _openImagePath(value),
               // Use the pane's width and wrap, so a long path is shown whole.
               wide: true,
@@ -2007,6 +2213,16 @@ class _HomePageState extends State<HomePage> {
                 child: _previewWithMarkers(),
               ),
             ),
+            if (_videoPath != null && _videoFrames > 0)
+              VideoFrameBar(
+                frame: _videoScrub ?? _videoFrame,
+                frames: _videoFrames,
+                onScrub: (frame) => setState(() => _videoScrub = frame),
+                onCommit: (frame) {
+                  setState(() => _videoScrub = null);
+                  unawaited(_showFrame(frame));
+                },
+              ),
           ],
           if (_busy) const LinearProgressIndicator(),
         ],

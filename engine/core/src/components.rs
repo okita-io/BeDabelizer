@@ -361,7 +361,7 @@ fn planned() -> Value {
             "name": "ffmpeg",
             "license": "LGPL 2.1 or GPL 2, depending on the build",
             "license_url": "https://ffmpeg.org/legal.html",
-            "reason": "The ffmpeg operations and formats are not built yet.",
+            "reason": "Required to read a video file.",
         },
         {
             "id": "imagemagick",
