@@ -72,6 +72,7 @@ fn capture(image: Image, build: impl FnOnce(&mut Stack)) -> (Image, Produced) {
             produced: &mut produced,
             output: &mut output,
             saves: &mut saves,
+            layers: crate::layers::LayerState::default(),
         },
         &source(),
         &Settings::default(),
@@ -80,7 +81,7 @@ fn capture(image: Image, build: impl FnOnce(&mut Stack)) -> (Image, Produced) {
         0..stack.lines().len(),
         1.0,
         &CancelToken::new(),
-        &mut |_, _, _| {},
+        &mut |_, _, _, _| {},
     )
     .unwrap();
     (image, produced)

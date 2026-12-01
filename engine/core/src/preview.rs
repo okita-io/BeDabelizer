@@ -15,6 +15,7 @@ use crate::cancel::CancelToken;
 use crate::error::{Alert, Result};
 use crate::image::Image;
 use crate::io::{decode, probe_dimensions};
+use crate::layers::LayerState;
 use crate::ops::fit_long_edge;
 use crate::output::OutputState;
 use crate::pipeline::{Produced, RunState, SourceInfo, alerted_ids, run_lines};
@@ -41,6 +42,8 @@ struct Entry {
     source_width: u32,
     source_height: u32,
     format_name: String,
+    /// Layer document after this line, so a later line can keep editing the active layer.
+    layers: LayerState,
     bytes: u64,
     last_used: u64,
     /// This line ended the run, so lines below it must not be rendered from here.
@@ -129,7 +132,7 @@ impl PreviewCache {
     fn insert(&mut self, key: u64, mut entry: Entry) {
         self.tick += 1;
         entry.last_used = self.tick;
-        entry.bytes = entry.image.byte_len();
+        entry.bytes = entry.image.byte_len() + entry.layers.byte_len();
         if let Some(old) = self.entries.insert(key, entry) {
             self.bytes -= old.bytes;
         }
@@ -230,13 +233,14 @@ pub fn render(
         }
     }
 
-    let (mut image, mut produced, source_width, source_height, format_name, resumed_after) =
+    let (mut image, mut produced, layers, source_width, source_height, format_name, resumed_after) =
         match resume {
             Some((index, entry)) => {
                 let produced = rekey(&entry.produced, stack);
                 (
                     entry.image,
                     produced,
+                    entry.layers,
                     entry.source_width,
                     entry.source_height,
                     entry.format_name,
@@ -248,6 +252,7 @@ pub fn render(
                 (
                     slot.image.clone(),
                     Produced::new(),
+                    LayerState::default(),
                     slot.source_width,
                     slot.source_height,
                     slot.format_name.clone(),
@@ -273,6 +278,7 @@ pub fn render(
                 produced: &mut produced,
                 output: &mut output,
                 saves: &mut saves,
+                layers,
             },
             &source,
             settings,
@@ -281,9 +287,14 @@ pub fn render(
             start..keys.len(),
             scale,
             cancel,
-            &mut |index: usize, image: &Image, produced: &Produced| {
+            &mut |index: usize, image: &Image, produced: &Produced, layers: &LayerState| {
                 computed += 1;
-                stored.push((index, image.clone(), by_position(produced, stack)));
+                stored.push((
+                    index,
+                    image.clone(),
+                    by_position(produced, stack),
+                    layers.clone(),
+                ));
             },
         );
     }
@@ -291,9 +302,9 @@ pub fn render(
     let halted_at = output
         .skip_rule
         .is_some()
-        .then(|| stored.last().map(|(index, _, _)| *index))
+        .then(|| stored.last().map(|(index, _, _, _)| *index))
         .flatten();
-    for (index, stored_image, produced) in stored {
+    for (index, stored_image, produced, layers) in stored {
         cache.insert(
             keys[index],
             Entry {
@@ -302,6 +313,7 @@ pub fn render(
                 source_width,
                 source_height,
                 format_name: format_name.clone(),
+                layers,
                 bytes: 0,
                 last_used: 0,
                 halted: halted_at == Some(index),

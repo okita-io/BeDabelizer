@@ -713,6 +713,7 @@ mod tests {
                 produced: &mut produced,
                 output: &mut output,
                 saves: &mut saves,
+                layers: crate::layers::LayerState::default(),
             },
             &source(),
             &Settings::default(),
@@ -721,7 +722,7 @@ mod tests {
             0..stack.lines().len(),
             1.0,
             &CancelToken::new(),
-            &mut |_, _, _| {},
+            &mut |_, _, _, _| {},
         )
         .unwrap();
         (produced, output)

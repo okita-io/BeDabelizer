@@ -206,6 +206,7 @@ fn invoke(op: &dyn Operation, mut image: Image) -> Outcome {
     let spec = op.spec();
     let params = defaults_for(&spec.params);
     let mut output = OutputState::default();
+    let mut layers = crate::layers::LayerState::default();
     let source = source();
     let settings = Settings::default();
     let run = catch_unwind(AssertUnwindSafe(|| {
@@ -222,6 +223,7 @@ fn invoke(op: &dyn Operation, mut image: Image) -> Outcome {
             produced: BTreeMap::new(),
             saved: None,
             scale: 1.0,
+            layers: &mut layers,
         };
         let result = op.run(&mut ctx);
         drop(ctx);

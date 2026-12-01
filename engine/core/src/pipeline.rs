@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use crate::cancel::CancelToken;
 use crate::error::Result;
 use crate::image::Image;
+use crate::layers::{LayerState, is_layer_op};
 use crate::output::OutputState;
 use crate::params::{
     Params, read_bool, read_color, read_f64, read_i64, read_numbers, read_string,
@@ -64,6 +65,8 @@ pub struct Ctx<'a> {
     pub saved: Option<SaveRecord>,
     /// How much the image was reduced for a preview proxy. 1.0 for full size.
     pub scale: f64,
+    /// Opened files and layers. Empty until Open file, Create layer, Set layer, or Place runs.
+    pub layers: &'a mut LayerState,
 }
 
 impl Ctx<'_> {
@@ -130,6 +133,42 @@ pub(crate) struct RunState<'a> {
     pub produced: &'a mut Produced,
     pub output: &'a mut OutputState,
     pub saves: &'a mut Vec<SaveRecord>,
+    pub layers: LayerState,
+}
+
+/// Run one operation and return the values and save record it produced.
+#[allow(clippy::too_many_arguments)]
+fn invoke(
+    op: &dyn Operation,
+    image: &mut Image,
+    layers: &mut LayerState,
+    params: &Params,
+    spec: &OpSpec,
+    inputs: BTreeMap<String, Value>,
+    output: &mut OutputState,
+    source: &SourceInfo,
+    settings: &Settings,
+    plan: Option<PlannedSave>,
+    write: bool,
+    scale: f64,
+) -> Result<(BTreeMap<String, Value>, Option<SaveRecord>)> {
+    let mut ctx = Ctx {
+        image,
+        params,
+        spec,
+        inputs,
+        output,
+        source,
+        settings,
+        plan,
+        write,
+        produced: BTreeMap::new(),
+        saved: None,
+        scale,
+        layers,
+    };
+    op.run(&mut ctx)?;
+    Ok((ctx.produced, ctx.saved))
 }
 
 /// Run the lines in `range` in order. Disabled lines and lines in `alerted` are skipped.
@@ -147,7 +186,7 @@ pub(crate) fn run_lines(
     range: std::ops::Range<usize>,
     scale: f64,
     cancel: &CancelToken,
-    after_line: &mut dyn FnMut(usize, &Image, &Produced),
+    after_line: &mut dyn FnMut(usize, &Image, &Produced, &LayerState),
 ) -> Result<()> {
     for index in range {
         cancel.check()?;
@@ -181,35 +220,67 @@ pub(crate) fn run_lines(
             None
         };
         let scaled = scale_pixel_params(&spec.params, &line.params, scale);
-        let mut ctx = Ctx {
-            image: state.image,
-            params: &scaled,
-            spec: &spec,
-            inputs,
-            output: state.output,
-            source,
-            settings,
-            plan,
-            write,
-            produced: BTreeMap::new(),
-            saved: None,
-            scale,
-        };
-        let was_deep = ctx.image.is_rgba16();
-        op.run(&mut ctx)?;
-        if was_deep && !ctx.image.is_rgba16() {
-            ctx.warn(format!(
+        let line_id = line.id.clone();
+        let (produced_now, saved_now, deep_before) =
+            if state.layers.is_engaged() && !is_layer_op(spec.id) {
+                let mut working = state.layers.take_active();
+                let deep_before = working.is_rgba16();
+                let result = invoke(
+                    op,
+                    &mut working,
+                    &mut state.layers,
+                    &scaled,
+                    &spec,
+                    inputs,
+                    state.output,
+                    source,
+                    settings,
+                    plan,
+                    write,
+                    scale,
+                );
+                state.layers.restore_active(working);
+                let (produced_now, saved_now) = result?;
+                state.layers.mark_active_touched();
+                state.layers.sync_canvas();
+                *state.image = state.layers.flatten();
+                (produced_now, saved_now, deep_before)
+            } else {
+                let deep_before = state.image.is_rgba16();
+                let result = invoke(
+                    op,
+                    state.image,
+                    &mut state.layers,
+                    &scaled,
+                    &spec,
+                    inputs,
+                    state.output,
+                    source,
+                    settings,
+                    plan,
+                    write,
+                    scale,
+                );
+                let (produced_now, saved_now) = result?;
+                if state.layers.is_engaged() {
+                    state.layers.sync_canvas();
+                    *state.image = state.layers.flatten();
+                }
+                (produced_now, saved_now, deep_before)
+            };
+        if deep_before && !state.image.is_rgba16() {
+            state.output.warnings.push(format!(
                 "{} worked in 8-bit, so the 16-bit image was converted",
                 spec.name
             ));
         }
-        if !ctx.produced.is_empty() {
-            state.produced.insert(line.id.clone(), ctx.produced);
+        if !produced_now.is_empty() {
+            state.produced.insert(line_id, produced_now);
         }
-        if let Some(saved) = ctx.saved {
+        if let Some(saved) = saved_now {
             state.saves.push(saved);
         }
-        after_line(index, state.image, state.produced);
+        after_line(index, state.image, state.produced, &state.layers);
         if state.output.skip_rule.is_some() {
             break;
         }
@@ -259,6 +330,7 @@ pub fn execute(
             produced: &mut produced,
             output: &mut output,
             saves: &mut saves,
+            layers: LayerState::default(),
         },
         source,
         settings,
@@ -267,7 +339,7 @@ pub fn execute(
         0..end,
         1.0,
         &CancelToken::new(),
-        &mut |_, _, _| {},
+        &mut |_, _, _, _| {},
     )?;
     Ok(RunResult {
         image,

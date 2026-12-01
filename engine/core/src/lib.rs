@@ -22,6 +22,7 @@ mod geometry;
 pub mod gpu;
 pub mod image;
 pub mod io;
+mod layers;
 mod metadata;
 mod ml;
 mod opencv_ops;

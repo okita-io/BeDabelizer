@@ -1212,6 +1212,7 @@ mod tests {
                 produced: &mut produced,
                 output: &mut output,
                 saves: &mut saves,
+                layers: crate::layers::LayerState::default(),
             },
             &source(),
             &Settings::default(),
@@ -1220,7 +1221,7 @@ mod tests {
             0..stack.lines().len(),
             1.0,
             &CancelToken::new(),
-            &mut |_, _, _| {},
+            &mut |_, _, _, _| {},
         )
         .unwrap();
         produced
@@ -1454,6 +1455,7 @@ mod tests {
         let spec = edit.spec();
         let params = Params::new();
         let mut output = OutputState::default();
+        let mut layers = crate::layers::LayerState::default();
         let source = source();
         let settings = Settings::default();
         let mut inputs = std::collections::BTreeMap::new();
@@ -1478,6 +1480,7 @@ mod tests {
             produced: std::collections::BTreeMap::new(),
             saved: None,
             scale: 1.0,
+            layers: &mut layers,
         };
         assert_eq!(edit.run(&mut ctx).unwrap_err().code, ErrorCode::MaskStale);
     }
@@ -1497,6 +1500,7 @@ mod tests {
                 produced: &mut produced,
                 output: &mut output,
                 saves: &mut saves,
+                layers: crate::layers::LayerState::default(),
             },
             &source(),
             &Settings::default(),
@@ -1505,7 +1509,7 @@ mod tests {
             0..stack.lines().len(),
             1.0,
             &CancelToken::new(),
-            &mut |_, _, _| {},
+            &mut |_, _, _, _| {},
         )
         .unwrap();
         produced

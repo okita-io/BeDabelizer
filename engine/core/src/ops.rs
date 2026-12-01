@@ -52,6 +52,7 @@ pub fn register(registry: &mut Registry) -> Result<()> {
     crate::features::register(&mut ops);
     crate::opencv_ops::register(&mut ops);
     crate::subject::register(&mut ops);
+    crate::layers::register(&mut ops);
     crate::composite::register(&mut ops);
     crate::metadata::register(&mut ops);
     crate::flow::register(&mut ops);

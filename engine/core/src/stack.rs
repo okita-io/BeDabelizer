@@ -366,6 +366,11 @@ impl Stack {
                 }
             }
         }
+        let skip = alerts
+            .iter()
+            .map(|alert| alert.line_id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        alerts.extend(crate::layers::layer_alerts(&self.lines, &skip));
         alerts.sort_by(|left, right| {
             left.position
                 .cmp(&right.position)
