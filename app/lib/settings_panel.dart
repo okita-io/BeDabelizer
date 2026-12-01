@@ -339,7 +339,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
                       '${memory == null ? '' : ' This computer has ${(memory / (1 << 30)).round()} GB of memory; Auto uses BiRefNet from 16 GB and BiRefNet Lite below that.'}',
                       style: theme.textTheme.bodySmall,
                     ),
-                    for (final component in _list(status['components']))
+                    for (final component in _list(status['components']).where(
+                      (component) => component['group'] != 'Video',
+                    ))
                       _component(component),
                     if (status['coreml_supported'] == true)
                       SwitchListTile(
@@ -359,6 +361,15 @@ class _SettingsDialogState extends State<SettingsDialog> {
                       ),
                     const Divider(height: 24),
                     Text('Other tools', style: theme.textTheme.titleSmall),
+                    const SizedBox(height: 4),
+                    Text(
+                      'ffmpeg is required to read a video file. ImageMagick and OpenCV are not installed from here.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    for (final component in _list(
+                      status['components'],
+                    ).where((component) => component['group'] == 'Video'))
+                      _component(component),
                     for (final tool in _list(status['planned'])) _planned(tool),
                   ],
                 ),

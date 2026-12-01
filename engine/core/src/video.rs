@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::components::{self, Id};
 use crate::error::{EngineError, ErrorCode, Result};
 use crate::io;
 
@@ -38,9 +39,19 @@ pub fn probe(path: &Path, ffmpeg: Option<&str>) -> Result<VideoInfo> {
             format!("file \"{}\" does not exist", path.display()),
         ));
     }
-    let ffprobe = resolve_tool(ffmpeg, "ffprobe")?;
+    // The installed copy is ffmpeg alone. ffprobe is used when this computer has it.
+    if let Ok(ffprobe) = resolve_tool(ffmpeg, "ffprobe")
+        && let Ok(info) = probe_with_ffprobe(&ffprobe, path)
+    {
+        return Ok(info);
+    }
+    let ffmpeg_bin = resolve_tool(ffmpeg, "ffmpeg")?;
+    probe_with_ffmpeg(&ffmpeg_bin, path)
+}
+
+fn probe_with_ffprobe(ffprobe: &Path, path: &Path) -> Result<VideoInfo> {
     let output = run(
-        &ffprobe,
+        ffprobe,
         &[
             "-v",
             "error",
@@ -79,6 +90,78 @@ pub fn probe(path: &Path, ffmpeg: Option<&str>) -> Result<VideoInfo> {
             format!("\"{}\" is not a video ({err})", path.display()),
         )
     })
+}
+
+fn probe_with_ffmpeg(ffmpeg: &Path, path: &Path) -> Result<VideoInfo> {
+    let output = run(
+        ffmpeg,
+        &["-hide_banner", "-i", &path.to_string_lossy()],
+        Duration::from_secs(30),
+    )?;
+    let text = String::from_utf8_lossy(&output.stderr);
+    info_from_ffmpeg_text(&text).map_err(|err| {
+        EngineError::new(
+            ErrorCode::Decode,
+            format!("\"{}\" is not a video ({err})", path.display()),
+        )
+    })
+}
+
+fn info_from_ffmpeg_text(text: &str) -> std::result::Result<VideoInfo, String> {
+    let duration = text
+        .split("Duration:")
+        .nth(1)
+        .and_then(|rest| rest.split(',').next())
+        .and_then(parse_clock)
+        .ok_or_else(|| "no duration".to_owned())?;
+    let video = text
+        .lines()
+        .find(|line| line.contains("Video:"))
+        .ok_or_else(|| "no video stream".to_owned())?;
+    let (width, height) = parse_size(video).ok_or_else(|| "no picture size".to_owned())?;
+    let fps = parse_fps(video).ok_or_else(|| "no frame rate".to_owned())?;
+    let frames = (duration * fps).round().max(1.0) as u32;
+    Ok(VideoInfo {
+        frames,
+        fps,
+        width,
+        height,
+        duration,
+    })
+}
+
+fn parse_clock(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let mut parts = text.split(':');
+    let hours: f64 = parts.next()?.parse().ok()?;
+    let minutes: f64 = parts.next()?.parse().ok()?;
+    let seconds: f64 = parts.next()?.parse().ok()?;
+    Some(hours * 3600.0 + minutes * 60.0 + seconds)
+}
+
+fn parse_size(line: &str) -> Option<(u32, u32)> {
+    for part in line.split(|ch: char| ch.is_whitespace() || ch == ',') {
+        let Some((width, height)) = part.split_once('x') else {
+            continue;
+        };
+        let Ok(width) = width.parse::<u32>() else {
+            continue;
+        };
+        let Ok(height) = height.parse::<u32>() else {
+            continue;
+        };
+        if width > 0 && height > 0 && width < 100_000 && height < 100_000 {
+            return Some((width, height));
+        }
+    }
+    None
+}
+
+fn parse_fps(line: &str) -> Option<f64> {
+    let index = line.find(" fps")?;
+    let token = line[..index].split_whitespace().next_back()?;
+    let rate: f64 = token.parse().ok()?;
+    (rate > 0.0).then_some(rate)
 }
 
 /// The png of frame `index` (0 is the first). A later call for the same file and
@@ -232,6 +315,9 @@ fn json_f64(value: &Value) -> Option<f64> {
 
 fn resolve_tool(ffmpeg: Option<&str>, tool: &str) -> Result<PathBuf> {
     let Some(path) = ffmpeg.map(str::trim).filter(|path| !path.is_empty()) else {
+        if let Some(path) = installed_tool(tool) {
+            return Ok(path);
+        }
         return Ok(PathBuf::from(tool));
     };
     let path = PathBuf::from(path);
@@ -339,6 +425,18 @@ fn tail(bytes: &[u8]) -> String {
     }
 }
 
+fn installed_tool(tool: &str) -> Option<PathBuf> {
+    let ffmpeg = components::installed(Id::Ffmpeg)?;
+    let dir = ffmpeg.parent()?;
+    let name = if cfg!(windows) {
+        format!("{tool}.exe")
+    } else {
+        tool.to_owned()
+    };
+    let path = dir.join(name);
+    path.is_file().then_some(path)
+}
+
 fn cache_dir(path: &Path) -> PathBuf {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut hasher);
@@ -352,6 +450,20 @@ fn cache_dir(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ffmpeg_banner_text_counts_the_frames() {
+        let text = "\
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'tiny.mp4':
+  Duration: 00:00:00.30, start: 0.000000, bitrate: 50 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High), yuv420p(progressive), 16x16 [SAR 1:1 DAR 1:1], 28 kb/s, 10 fps, 10 tbr
+At least one output file must be specified
+";
+        let info = info_from_ffmpeg_text(text).unwrap();
+        assert_eq!((info.width, info.height), (16, 16));
+        assert!((info.fps - 10.0).abs() < 0.01);
+        assert_eq!(info.frames, 3);
+    }
 
     #[test]
     fn probe_json_counts_frames_from_the_rate_when_the_count_is_missing() {
@@ -381,7 +493,8 @@ mod tests {
         let err = probe(&file, Some("/no/such/bedabelizer-ffmpeg")).unwrap_err();
         assert_eq!(err.code, ErrorCode::BackendMissing);
         assert!(
-            err.message.contains("ffmpeg is required to read a video file"),
+            err.message
+                .contains("ffmpeg is required to read a video file"),
             "{err}"
         );
         assert!(err.message.contains("Settings"), "{err}");

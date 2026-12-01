@@ -31,6 +31,14 @@ const ORT_PACKAGE: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.o
 
 const ORT_LICENSE: &str = include_str!("../licenses/onnxruntime.txt");
 const BIREFNET_LICENSE: &str = include_str!("../licenses/birefnet.txt");
+const FFMPEG_LICENSE: &str = include_str!("../licenses/ffmpeg-lgpl-2.1.txt");
+
+/// LGPL static ffmpeg 7.1.1 for Apple silicon, published with its checksum.
+const FFMPEG_MACOS_ARM_URL: &str = "https://github.com/myndrai/myndr-ffmpeg-lgpl/releases/download/n7.1.1-4/ffmpeg-7.1.1-macos-arm64.zip";
+const FFMPEG_MACOS_ARM_SHA: &str =
+    "31a56b291f0a91dc43d0d79d2a3d326b4c3bc1915a424b361ca6af6b791cc5fc";
+const FFMPEG_MACOS_ARM_DOWNLOAD: u64 = 11_459_685;
+const FFMPEG_MACOS_ARM_DISK: u64 = 24_362_336;
 
 /// One file taken out of the NuGet package.
 struct PackageFile {
@@ -108,10 +116,16 @@ pub enum Id {
     OnnxRuntime,
     BiRefNetLite,
     BiRefNet,
+    Ffmpeg,
 }
 
 impl Id {
-    pub const ALL: [Self; 3] = [Self::OnnxRuntime, Self::BiRefNetLite, Self::BiRefNet];
+    pub const ALL: [Self; 4] = [
+        Self::OnnxRuntime,
+        Self::BiRefNetLite,
+        Self::BiRefNet,
+        Self::Ffmpeg,
+    ];
 
     #[must_use]
     pub fn as_str(self) -> &'static str {
@@ -119,6 +133,7 @@ impl Id {
             Self::OnnxRuntime => "onnxruntime",
             Self::BiRefNetLite => "birefnet_lite",
             Self::BiRefNet => "birefnet",
+            Self::Ffmpeg => "ffmpeg",
         }
     }
 
@@ -139,6 +154,7 @@ impl Id {
             Self::OnnxRuntime => format!("onnxruntime-{ORT_VERSION}"),
             Self::BiRefNetLite => "birefnet-lite-de15b22".to_owned(),
             Self::BiRefNet => "birefnet-534d3c8".to_owned(),
+            Self::Ffmpeg => "ffmpeg-7.1.1".to_owned(),
         }
     }
 
@@ -147,12 +163,17 @@ impl Id {
         match self {
             Self::OnnxRuntime => ort_library().ok().map(|file| file.file),
             Self::BiRefNetLite | Self::BiRefNet => Some("model.onnx"),
+            Self::Ffmpeg => Some(if cfg!(windows) {
+                "ffmpeg.exe"
+            } else {
+                "ffmpeg"
+            }),
         }
     }
 
     fn model(self) -> Option<ModelFile> {
         match self {
-            Self::OnnxRuntime => None,
+            Self::OnnxRuntime | Self::Ffmpeg => None,
             Self::BiRefNetLite => Some(ModelFile {
                 url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
                 sha256: "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
@@ -172,6 +193,7 @@ impl Id {
                 ort_library().map_or(0, |file| file.packed)
                     + ORT_LICENSE_FILES.iter().map(|f| f.packed).sum::<u64>()
             }
+            Self::Ffmpeg => ffmpeg_build().map_or(0, |build| build.download),
             _ => self.model().map_or(0, |model| model.size),
         }
     }
@@ -182,6 +204,7 @@ impl Id {
                 ort_library().map_or(0, |file| file.size)
                     + ORT_LICENSE_FILES.iter().map(|f| f.size).sum::<u64>()
             }
+            Self::Ffmpeg => ffmpeg_build().map_or(0, |build| build.disk),
             _ => self.model().map_or(0, |model| model.size),
         }
     }
@@ -189,6 +212,7 @@ impl Id {
     fn unavailable(self) -> Option<&'static str> {
         match self {
             Self::OnnxRuntime => ort_library().err(),
+            Self::Ffmpeg => ffmpeg_build().err(),
             _ => None,
         }
     }
@@ -222,7 +246,37 @@ impl Id {
                 "license_url": "https://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE",
                 "source": self.model().map(|model| model.url),
             }),
+            Self::Ffmpeg => json!({
+                "name": "ffmpeg 7.1.1",
+                "group": "Video",
+                "description": "Required to read a video file. Installs ffmpeg for this computer.",
+                "license": "LGPL-2.1-or-later",
+                "license_text": FFMPEG_LICENSE,
+                "license_url": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html",
+                "source": FFMPEG_MACOS_ARM_URL,
+            }),
         }
+    }
+}
+
+struct FfmpegBuild {
+    url: &'static str,
+    sha256: &'static str,
+    download: u64,
+    disk: u64,
+}
+
+fn ffmpeg_build() -> std::result::Result<FfmpegBuild, &'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Ok(FfmpegBuild {
+            url: FFMPEG_MACOS_ARM_URL,
+            sha256: FFMPEG_MACOS_ARM_SHA,
+            download: FFMPEG_MACOS_ARM_DOWNLOAD,
+            disk: FFMPEG_MACOS_ARM_DISK,
+        }),
+        _ => Err(
+            "ffmpeg has no download for this platform yet. Install it yourself and the app will use the one on PATH.",
+        ),
     }
 }
 
@@ -232,9 +286,39 @@ struct ModelFile {
     size: u64,
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Points component installs at `path` until dropped. Tests use this instead of the
+/// process environment, which Rust now treats as unsafe to change.
+#[cfg(test)]
+struct TestDir(PathBuf);
+
+#[cfg(test)]
+impl TestDir {
+    fn new(path: PathBuf) -> Self {
+        TEST_DIR.with(|slot| *slot.borrow_mut() = Some(path.clone()));
+        Self(path)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        TEST_DIR.with(|slot| *slot.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Where components live.
 #[must_use]
 pub fn dir() -> PathBuf {
+    #[cfg(test)]
+    if let Some(dir) = TEST_DIR.with(|slot| slot.borrow().clone()) {
+        return dir;
+    }
     if let Some(dir) = std::env::var_os("BEDABELIZER_COMPONENTS") {
         return PathBuf::from(dir);
     }
@@ -357,13 +441,6 @@ pub fn status_json(progress: &dyn Fn(Id) -> Option<Value>) -> Value {
 fn planned() -> Value {
     json!([
         {
-            "id": "ffmpeg",
-            "name": "ffmpeg",
-            "license": "LGPL 2.1 or GPL 2, depending on the build",
-            "license_url": "https://ffmpeg.org/legal.html",
-            "reason": "Required to read a video file.",
-        },
-        {
             "id": "imagemagick",
             "name": "ImageMagick",
             "license": "ImageMagick License (Apache 2.0 style)",
@@ -409,7 +486,8 @@ pub fn install(id: Id, accept_license: bool, progress: &Install) -> Result<()> {
     std::fs::create_dir_all(&staging).map_err(io_error)?;
     let result = match id {
         Id::OnnxRuntime => install_ort(&staging, progress),
-        _ => install_model(id, &staging, progress),
+        Id::Ffmpeg => install_ffmpeg(&staging, progress),
+        Id::BiRefNetLite | Id::BiRefNet => install_model(id, &staging, progress),
     };
     if let Err(err) = result {
         let _ = std::fs::remove_dir_all(&staging);
@@ -426,6 +504,83 @@ pub fn remove(id: Id) -> Result<()> {
     let target = dir().join(id.folder());
     if target.exists() {
         std::fs::remove_dir_all(&target).map_err(io_error)?;
+    }
+    Ok(())
+}
+
+fn install_ffmpeg(staging: &Path, progress: &Install) -> Result<()> {
+    let build = ffmpeg_build().map_err(|reason| EngineError::new(ErrorCode::Setup, reason))?;
+    let zip_path = staging.join("ffmpeg.zip");
+    curl_to_file(build.url, None, &zip_path, progress, 0)?;
+    progress.cancel.check()?;
+    let zip = std::fs::read(&zip_path).map_err(io_error)?;
+    let _ = std::fs::remove_file(&zip_path);
+    check_sha256(&zip, build.sha256, "ffmpeg")?;
+    let binary = unzip_named(&zip, "ffmpeg")?;
+    let dest = staging.join(Id::Ffmpeg.main_file().unwrap_or("ffmpeg"));
+    crate::io::atomic_write(&dest, &binary)?;
+    make_executable(&dest)?;
+    for name in [
+        "licenses/COPYING.LGPLv2.1",
+        "licenses/COPYING.LGPLv3",
+        "licenses/LICENSE.md",
+    ] {
+        let Ok(text) = unzip_named(&zip, name) else {
+            continue;
+        };
+        let path = staging.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(io_error)?;
+        }
+        crate::io::atomic_write(&path, &text)?;
+    }
+    Ok(())
+}
+
+fn unzip_named(zip: &[u8], name: &str) -> Result<Vec<u8>> {
+    let directory = ZipDirectory::parse_tail(zip, |offset, size| {
+        let start = usize::try_from(offset).map_err(|_| broken("range"))?;
+        let end = start
+            .checked_add(usize::try_from(size).map_err(|_| broken("range"))?)
+            .ok_or_else(|| broken("range"))?;
+        zip.get(start..end)
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| broken("range"))
+    })?;
+    let entry = directory
+        .entries
+        .iter()
+        .find(|entry| entry.name == name)
+        .ok_or_else(|| broken("missing file"))?;
+    let header = usize::try_from(entry.header).map_err(|_| broken("local header"))?;
+    let local = zip.get(header..).ok_or_else(|| broken("local header"))?;
+    if le32(local, 0) != Some(0x0403_4b50) {
+        return Err(broken("local header"));
+    }
+    let skip = 30
+        + usize::from(le16(local, 26).ok_or_else(|| broken("local header"))?)
+        + usize::from(le16(local, 28).ok_or_else(|| broken("local header"))?);
+    let packed = local
+        .get(skip..skip + entry.packed as usize)
+        .ok_or_else(|| broken("compressed data"))?;
+    inflate(entry, packed)
+}
+
+fn make_executable(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).map_err(io_error)?;
+    }
+    if std::env::consts::OS == "macos" {
+        let _ = Command::new("xattr")
+            .args(["-d", "com.apple.quarantine"])
+            .arg(path)
+            .status();
+        let _ = Command::new("codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(path)
+            .status();
     }
     Ok(())
 }
@@ -785,16 +940,16 @@ mod tests {
         );
         for id in Id::ALL {
             let entry = id.describe();
+            let text = entry["license_text"].as_str().unwrap();
             assert!(
-                entry["license_text"]
-                    .as_str()
-                    .unwrap()
-                    .starts_with("MIT License")
+                text.starts_with("MIT License")
+                    || text.contains("GNU LESSER GENERAL PUBLIC LICENSE"),
+                "{id:?}"
             );
             assert_eq!(Id::parse(id.as_str()).unwrap(), id);
             assert!(id.download_bytes() > 0 || id.unavailable().is_some());
         }
-        assert!(Id::parse("ffmpeg").is_err());
+        assert!(Id::parse("nope").is_err());
     }
 
     #[test]
@@ -818,5 +973,45 @@ mod tests {
             assert_eq!(err.code, ErrorCode::Usage);
             assert_eq!(progress.done.load(Ordering::SeqCst), 0);
         }
+    }
+
+    #[test]
+    fn the_pinned_ffmpeg_archive_installs_and_reads_a_frame() {
+        if std::env::var("BEDABELIZER_TEST_FFMPEG").ok().as_deref() != Some("1") {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "bedabelizer-ffmpeg-install-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let _hold = TestDir::new(root.clone());
+        let progress = Install::default();
+        install(Id::Ffmpeg, true, &progress).unwrap();
+        let ffmpeg = installed(Id::Ffmpeg).expect("ffmpeg installed");
+        let clip = root.join("tiny.mp4");
+        let made = Command::new(&ffmpeg)
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=16x16:rate=10:duration=0.3",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                "1",
+            ])
+            .arg(&clip)
+            .status()
+            .unwrap();
+        assert!(made.success(), "the installed ffmpeg could not write a clip");
+        let info = crate::video::probe(&clip, None).unwrap();
+        assert_eq!(info.frames, 3, "{info:?}");
+        assert_eq!((info.width, info.height), (16, 16));
     }
 }

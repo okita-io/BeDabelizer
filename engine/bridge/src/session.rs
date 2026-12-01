@@ -1797,15 +1797,15 @@ mod tests {
             .iter()
             .map(|entry| entry["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, ["onnxruntime", "birefnet_lite", "birefnet"]);
+        assert_eq!(ids, ["onnxruntime", "birefnet_lite", "birefnet", "ffmpeg"]);
         for entry in status["components"].as_array().unwrap() {
-            assert_eq!(entry["license"], "MIT");
-            assert!(
-                entry["license_text"]
-                    .as_str()
-                    .unwrap()
-                    .contains("Permission is hereby granted")
-            );
+            let text = entry["license_text"].as_str().unwrap();
+            if entry["id"] == "ffmpeg" {
+                assert!(text.contains("GNU LESSER GENERAL PUBLIC LICENSE"));
+            } else {
+                assert_eq!(entry["license"], "MIT");
+                assert!(text.contains("Permission is hereby granted"));
+            }
         }
         let planned: Vec<&str> = status["planned"]
             .as_array()
@@ -1813,7 +1813,7 @@ mod tests {
             .iter()
             .map(|entry| entry["id"].as_str().unwrap())
             .collect();
-        assert_eq!(planned, ["ffmpeg", "imagemagick", "opencv"]);
+        assert_eq!(planned, ["imagemagick", "opencv"]);
         let gpu_ops: Vec<&str> = status["gpu"]["operations"]
             .as_array()
             .unwrap()

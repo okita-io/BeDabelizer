@@ -13,11 +13,18 @@ class _Components implements Engine {
   bool gpu = false;
   bool gpuAvailable = true;
 
-  Map<String, dynamic> _component(String id, String name, int bytes) => {
+  Map<String, dynamic> _component(
+    String id,
+    String name,
+    int bytes, {
+    String? group,
+    String license = 'MIT',
+  }) => {
     'id': id,
     'name': name,
+    'group': ?group,
     'description': '$name description.',
-    'license': 'MIT',
+    'license': license,
     'license_text': 'MIT License\n\nPermission is hereby granted for $name.',
     'download_bytes': bytes,
     'disk_bytes': bytes,
@@ -36,12 +43,19 @@ class _Components implements Engine {
       _component('onnxruntime', 'ONNX Runtime 1.31.1', 12963208),
       _component('birefnet_lite', 'BiRefNet Lite', 224005088),
       _component('birefnet', 'BiRefNet', 972666916),
+      _component(
+        'ffmpeg',
+        'ffmpeg 7.1.1',
+        20000000,
+        group: 'Video',
+        license: 'LGPL-2.1-or-later',
+      ),
     ],
     'planned': [
       {
-        'id': 'ffmpeg',
-        'name': 'ffmpeg',
-        'license': 'LGPL',
+        'id': 'imagemagick',
+        'name': 'ImageMagick',
+        'license': 'ImageMagick',
         'reason': 'Not built yet.',
       },
     ],
@@ -112,7 +126,12 @@ void main() {
       expect(find.byKey(const Key('component-birefnet_lite')), findsOneWidget);
       expect(find.text('Download 224 MB'), findsOneWidget);
       expect(find.text('Download 973 MB'), findsOneWidget);
-      expect(find.byKey(const Key('planned-ffmpeg')), findsOneWidget);
+      expect(find.byKey(const Key('download-ffmpeg')), findsOneWidget);
+      expect(
+        find.textContaining('ffmpeg is required to read a video file'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('planned-imagemagick')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('download-birefnet_lite')));
       await tester.pumpAndSettle();
