@@ -24,6 +24,7 @@ pub fn register(ops: &mut Vec<Box<dyn Operation>>) {
     ops.push(Box::new(SelectTransparent));
     ops.push(Box::new(SelectBrightness));
     ops.push(Box::new(SelectChannel));
+    ops.push(Box::new(SelectNone));
     for kind in [
         Edit::Invert,
         Edit::GrowPx,
@@ -57,6 +58,7 @@ struct SelectShape(bool);
 struct SelectTransparent;
 struct SelectBrightness;
 struct SelectChannel;
+struct SelectNone;
 struct MaskEdit(Edit);
 struct DeleteSelected;
 struct FillSelected(bool);
@@ -316,7 +318,35 @@ impl Operation for SelectShape {
         } else {
             ("select_rect", "Select box (rectangle)")
         };
-        mask_out(spec(id, name, "select_box")).input(Slot::required("rect", ValueKind::Rect))
+        let spec =
+            mask_out(spec(id, name, "select_box")).input(Slot::required("rect", ValueKind::Rect));
+        if !self.0 {
+            return spec;
+        }
+        spec.param(
+            Param::choices("units", &["pixels", "percent"], "pixels")
+                .label("Units")
+                .help("Pixels are on the image. Percent is of the image width and height."),
+        )
+        .param(
+            Param::float("radius_x")
+                .default_num(0.0)
+                .limit(0.0, 100_000.0)
+                .label("Radius X")
+                .help("Horizontal radius. 0 uses half the box width."),
+        )
+        .param(
+            Param::float("radius_y")
+                .default_num(0.0)
+                .limit(0.0, 100_000.0)
+                .label("Radius Y")
+                .help("Vertical radius. 0 uses half the box height."),
+        )
+        .param(
+            Param::angle("angle").label("Rotation").help(
+                "Degrees clockwise. 0 keeps the x radius horizontal and the y radius vertical.",
+            ),
+        )
     }
 
     fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
@@ -324,18 +354,42 @@ impl Operation for SelectShape {
         let width = ctx.image.width();
         let height = ctx.image.height();
         let ellipse = self.0;
+        let (rx, ry, sin, cos) = if ellipse {
+            let percent = ctx.string("units")? == "percent";
+            let mut rx = ctx.f64("radius_x")?;
+            let mut ry = ctx.f64("radius_y")?;
+            if percent {
+                rx = rx / 100.0 * f64::from(width);
+                ry = ry / 100.0 * f64::from(height);
+            } else {
+                // Pixel radii are full-size numbers. A preview proxy scales them here.
+                rx *= ctx.scale;
+                ry *= ctx.scale;
+            }
+            if rx <= 0.0 {
+                rx = w / 2.0;
+            }
+            if ry <= 0.0 {
+                ry = h / 2.0;
+            }
+            let (sin, cos) = ctx.f64("angle")?.to_radians().sin_cos();
+            (rx, ry, sin, cos)
+        } else {
+            (0.0, 0.0, 0.0, 1.0)
+        };
+        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
         let mut data = vec![0; (width * height) as usize];
         for row in 0..height {
             for col in 0..width {
                 let inside = if ellipse {
-                    let rx = w / 2.0;
-                    let ry = h / 2.0;
                     if rx <= 0.0 || ry <= 0.0 {
                         false
                     } else {
-                        let dx = (f64::from(col) + 0.5 - (x + rx)) / rx;
-                        let dy = (f64::from(row) + 0.5 - (y + ry)) / ry;
-                        dx * dx + dy * dy <= 1.0
+                        let dx = f64::from(col) + 0.5 - cx;
+                        let dy = f64::from(row) + 0.5 - cy;
+                        let px = dx * cos + dy * sin;
+                        let py = -dx * sin + dy * cos;
+                        (px / rx) * (px / rx) + (py / ry) * (py / ry) <= 1.0
                     }
                 } else {
                     let px = f64::from(col) + 0.5;
@@ -385,9 +439,10 @@ impl Operation for SelectEllipse {
         let (id, name) = match self.0 {
             EllipseKind::Pixels => ("select_ellipse_px", "Select ellipse (pixels)"),
             EllipseKind::Percent => ("select_ellipse_pct", "Select ellipse (percent)"),
-            EllipseKind::PointPixels => {
-                ("select_ellipse_point_px", "Select ellipse from point (pixels)")
-            }
+            EllipseKind::PointPixels => (
+                "select_ellipse_point_px",
+                "Select ellipse from point (pixels)",
+            ),
             EllipseKind::PointPercent => (
                 "select_ellipse_point_pct",
                 "Select ellipse from point (percent)",
@@ -484,6 +539,26 @@ impl Operation for SelectEllipse {
             }
         }
         ctx.produce("mask", Value::Mask(Mask::new(width, height, data)?));
+        Ok(())
+    }
+}
+
+impl Operation for SelectNone {
+    fn spec(&self) -> OpSpec {
+        mask_out(spec("select_none", "Select none", "select_none"))
+    }
+
+    fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
+        let width = ctx.image.width();
+        let height = ctx.image.height();
+        ctx.produce(
+            "mask",
+            Value::Mask(Mask::new(
+                width,
+                height,
+                vec![0; (width * height) as usize],
+            )?),
+        );
         Ok(())
     }
 }
@@ -1668,6 +1743,32 @@ mod tests {
         produced
     }
 
+    #[test]
+    fn select_none_selects_nothing_and_delete_leaves_the_image() {
+        let image = Image::from_rgba8(2, 2, [9, 8, 7, 255].repeat(4)).unwrap();
+        let produced = capture(image.clone(), |stack| {
+            stack.insert_below("select_none", Params::new());
+        });
+        assert!(masks(&produced)[0].data.iter().all(|value| *value == 0));
+
+        let mut stack = Stack::new();
+        stack.insert_below("select_none", Params::new());
+        stack.insert_below("delete_selected", Params::new());
+        let result = execute(
+            &stack,
+            &builtin_registry(),
+            &Backends::native_only(),
+            image.clone(),
+            &source(),
+            &Settings::default(),
+            Vec::new(),
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.image.to_rgba8_vec(), image.to_rgba8_vec());
+    }
+
     fn mask_named(produced: &Produced, id: &str) -> Vec<u8> {
         match produced.get(id).and_then(|slots| slots.get("mask")) {
             Some(Value::Mask(mask)) => mask.data.clone(),
@@ -1734,6 +1835,44 @@ mod tests {
     }
 
     #[test]
+    fn a_box_ellipse_uses_its_radii_and_falls_back_to_the_box() {
+        let square = Image::from_rgba8(80, 80, [1, 1, 1, 255].repeat(80 * 80)).unwrap();
+        let mut wide = Params::new();
+        wide.insert("units", json!("pixels"));
+        wide.insert("radius_x", json!(30.0));
+        wide.insert("radius_y", json!(8.0));
+        wide.insert("angle", json!(0.0));
+        let mut turned = wide.clone();
+        turned.insert("angle", json!(90.0));
+        let mask = |params: Params| {
+            let produced = capture(square.clone(), |stack| {
+                let mut rect = Params::new();
+                rect.insert("rect", json!([0.0, 0.0, 80.0, 80.0]));
+                stack.insert_below("rect", rect);
+                stack.insert_below("select_ellipse", params);
+            });
+            masks(&produced)
+                .into_iter()
+                .next()
+                .expect("ellipse mask")
+                .data
+        };
+        let at = |data: &[u8], x: u32, y: u32| data[(y * 80 + x) as usize];
+        let flat = mask(wide);
+        let upright = mask(turned);
+        assert_eq!(at(&flat, 60, 40), 255);
+        assert_eq!(at(&flat, 40, 60), 0);
+        assert_eq!(at(&upright, 60, 40), 0);
+        assert_eq!(at(&upright, 40, 60), 255);
+
+        let inscribed = mask(Params::new());
+        assert_eq!(at(&inscribed, 40, 40), 255);
+        assert_eq!(at(&inscribed, 0, 0), 0);
+        assert_eq!(at(&flat, 70, 40), 0, "a set radius is smaller than the box");
+        assert_eq!(at(&inscribed, 70, 40), 255);
+    }
+
+    #[test]
     fn an_ellipse_from_point_uses_that_point_as_its_center() {
         let canvas = Image::from_rgba8(40, 40, [1, 1, 1, 255].repeat(40 * 40)).unwrap();
         let produced = capture(canvas, |stack| {
@@ -1760,7 +1899,9 @@ mod tests {
         stack.insert_below("select_ellipse_point_px", Params::new());
         let alerts = stack.alerts(&builtin_registry(), &Backends::native_only());
         assert!(
-            alerts.iter().any(|alert| alert.code == ErrorCode::NoProducer),
+            alerts
+                .iter()
+                .any(|alert| alert.code == ErrorCode::NoProducer),
             "{alerts:?}"
         );
     }

@@ -798,6 +798,66 @@ void main() {
     root.deleteSync(recursive: true);
   });
 
+  testWidgets('compare lets you pick the before and after lines', (
+    tester,
+  ) async {
+    final engine = FfiEngine(background: false);
+    await engine.call({'op': 'new'});
+    await engine.call({'op': 'close_image'});
+    final root = Directory.systemTemp.createTempSync('bedabelizer-pick-lines-');
+    final image = File('${root.path}/c.png')
+      ..writeAsBytesSync(
+        _pngRgba(40, 20, [
+          for (var i = 0; i < 800; i++) ...[200, 40, 40, 255],
+        ]),
+      );
+    tester.view.physicalSize = const Size(1100, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      BeDabelizerApp(engine: FfiEngine(background: false)),
+    );
+    await _until(tester, find.text('Add an operation to start.'));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Image path'),
+      image.path,
+    );
+    await _until(tester, find.textContaining('40×20'));
+    await _add(tester, 'invert (color', 'Invert (color only)');
+    await _add(tester, 'invert (color', 'Invert (color only)');
+    await _until(tester, find.byKey(const Key('compare')));
+    await tester.tap(find.byKey(const Key('compare')));
+    await _until(tester, find.byKey(const Key('compare-view')));
+    await _until(tester, find.byKey(const Key('compare-before-line')));
+    await tester.pump(const Duration(milliseconds: 400));
+    Color side(String key) => decodePng(
+      (tester.widget<Image>(find.byKey(Key(key))).image as MemoryImage).bytes,
+    )!.colorAt(5, 5);
+    // Before is the original, after is the last line: two inversions give the original.
+    expect(side('compare-before'), const Color(0xffc82828));
+    expect(side('compare-after'), const Color(0xffc82828));
+
+    // After line 1: one inversion.
+    await tester.tap(find.byKey(const Key('compare-after-line')));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.textContaining('After line 1').last);
+    await tester.pump(const Duration(milliseconds: 100));
+    await _until(tester, find.byKey(const Key('compare-view')));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(side('compare-after'), const Color(0xff37d7d7));
+    expect(side('compare-before'), const Color(0xffc82828));
+
+    // Before line 1 too: both sides the same.
+    await tester.tap(find.byKey(const Key('compare-before-line')));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.textContaining('After line 1').last);
+    await tester.pump(const Duration(milliseconds: 100));
+    await _until(tester, find.byKey(const Key('compare-view')));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(side('compare-before'), const Color(0xff37d7d7));
+  });
+
   testWidgets(
     'compare slides between the picture before the selected line and its result',
     (tester) async {

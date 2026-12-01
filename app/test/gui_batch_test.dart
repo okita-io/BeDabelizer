@@ -88,7 +88,15 @@ void main() {
       tester.widget<FilledButton>(find.byKey(const Key('run-batch'))).onPressed,
       isNotNull,
     );
+    // Cancelling the question writes nothing.
     await tester.tap(find.byKey(const Key('run-batch')));
+    await _until(tester, find.byKey(const Key('run-cancel')));
+    await tester.tap(find.byKey(const Key('run-cancel')));
+    await _until(tester, find.byKey(const Key('run-cancel')), present: false);
+    expect(File('${output.path}/photo.png').existsSync(), isFalse);
+    await tester.tap(find.byKey(const Key('run-batch')));
+    await _until(tester, find.byKey(const Key('run-confirm')));
+    await tester.tap(find.byKey(const Key('run-confirm')));
     await _until(tester, find.text('Batch report'));
 
     final written = File('${output.path}/photo.png');
@@ -289,7 +297,7 @@ void main() {
 
     // A file that is not an image is refused with a message and leaves the preview alone.
     await dragFiles(tester, [notAnImage.path]);
-    await _until(tester, find.textContaining('Drop an image file'));
+    await _until(tester, find.textContaining('Drop an image or a video'));
     expect(find.textContaining('4×2 from 8×4'), findsOneWidget);
 
     // A folder becomes the batch input.
@@ -550,6 +558,8 @@ void main() {
       );
 
       await tester.tap(find.byKey(const Key('run-batch')));
+      await _until(tester, find.byKey(const Key('run-confirm')));
+      await tester.tap(find.byKey(const Key('run-confirm')));
       await _until(tester, find.text('Batch report'));
       expect(File('${shots.path}/b-done.png').existsSync(), isTrue);
       expect(File('${shots.path}/a-done.png').existsSync(), isTrue);
@@ -575,6 +585,8 @@ void main() {
       await tester.pump();
       expect(find.byKey(const Key('beside-hint')), findsNothing);
       await tester.tap(find.byKey(const Key('run-batch')));
+      await _until(tester, find.byKey(const Key('run-confirm')));
+      await tester.tap(find.byKey(const Key('run-confirm')));
       await _until(tester, find.text('Batch report'));
       expect(File('${out.path}/b-done.png').existsSync(), isTrue);
       expect(File('${out.path}/c-done.png').existsSync(), isFalse);

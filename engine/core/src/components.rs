@@ -984,10 +984,8 @@ mod tests {
         if std::env::var("BEDABELIZER_TEST_FFMPEG").ok().as_deref() != Some("1") {
             return;
         }
-        let root = std::env::temp_dir().join(format!(
-            "bedabelizer-ffmpeg-install-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("bedabelizer-ffmpeg-install-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let _hold = TestDir::new(root.clone());
@@ -1013,7 +1011,10 @@ mod tests {
             .arg(&clip)
             .status()
             .unwrap();
-        assert!(made.success(), "the installed ffmpeg could not write a clip");
+        assert!(
+            made.success(),
+            "the installed ffmpeg could not write a clip"
+        );
         let info = crate::video::probe(&clip, None).unwrap();
         assert_eq!(info.frames, 3, "{info:?}");
         assert_eq!((info.width, info.height), (16, 16));

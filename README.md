@@ -101,7 +101,7 @@ The preview on the right shows the open image through the stack, down to the sel
 - **Boxes.** A box setting, such as Rect, Crop or Color from box average, is drawn as an outline with a handle on each corner. Drag the inside to move it and a corner to resize it. It stays inside the picture.
 - **Before and after.** A line that moves pixels around, such as a crop, works on the picture before it. While such a line is selected, the preview shows that picture with the box over it, and **Show result** switches to the line's result.
 - **Found features.** When the selected line finds something (corners, lines, regions, a template), what it found is drawn over the picture in the Features color: a ring per point, a line per line, an outline per box. Nothing is changed until a Mark line draws it into the image.
-- **Compare.** **Compare** lays the picture before the selected line over its result, split by a vertical line: before on the left, after on the right. Drag the line, or click the picture, to move it. It is off for a line that changes the picture's size, such as a crop or resize, which says so instead.
+- **Compare.** **Compare** lays one picture over another, split by a vertical line: before on the left, after on the right. Drag the line, or click the picture, to move it. **Before** is the original image by default, or the result of any numbered line. **After** is the last line by default, or the result of any numbered line. It is off when the two pictures, or the selected line's picture, differ in size, as after a crop or resize, and says so instead.
 - **Selections.** When the selected line makes or uses a selection, the selected pixels are tinted red, more strongly where they are more selected. **Show selection** turns the tint off and on.
 - **Eyedropper.** Every color setting in an options dialog has an eyedropper button. It hides the dialog, turns the pointer into an eyedropper with a swatch of the color under it, and a click puts that color into the setting. It picks from the picture as it reaches that line, never from the selection tint. Esc cancels.
 - **Speed.** While you work, the preview is drawn first on a reduced copy and then at full size. Settings measured in pixels are scaled for the reduced copy, so it looks the same. Results are cached per line, so going back to an earlier line is instant.
@@ -272,8 +272,9 @@ The catalog below is the target for the first releases. "Variants" are separate 
 | Operation | Variants | Needs | Gives |
 | --- | --- | --- | --- |
 | Select color range | RGB, HSV, Lab distance; whole image or connected region | `Color` | `Mask` |
-| Select box | rectangle, ellipse | `Rect` | `Mask` |
+| Select box | rectangle; ellipse with units, x radius, y radius, and clockwise rotation | `Rect` | `Mask` |
 | Select ellipse | pixels or percent; from a point; x radius, y radius, clockwise rotation | `Point` for the from-point variants | `Mask` |
+| Select none | | | `Mask` |
 | Select transparent | alpha below a threshold | | `Mask` |
 | Select by brightness | `Range` | | `Mask` |
 | Select by channel | red, green, blue, alpha, hue, saturation; `Range` | | `Mask` |

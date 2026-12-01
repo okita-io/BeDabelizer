@@ -908,7 +908,15 @@ mod tests {
             Image::from_rgba8(8, 8, [0, 255, 0, 255].repeat(64)).unwrap(),
         )
         .unwrap();
-        assert_eq!(image.pixel(4, 4), [0, 255, 0, 255], "the hole shows the photo");
-        assert_eq!(image.pixel(0, 0), [0, 0, 0, 255], "the layer stays black outside the circle");
+        assert_eq!(
+            image.pixel(4, 4),
+            [0, 255, 0, 255],
+            "the hole shows the photo"
+        );
+        assert_eq!(
+            image.pixel(0, 0),
+            [0, 0, 0, 255],
+            "the layer stays black outside the circle"
+        );
     }
 }

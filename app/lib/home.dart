@@ -53,11 +53,19 @@ class _HomePageState extends State<HomePage> {
   // user slides, over the line's result.
   bool _compare = false;
   Uint8List? _before;
+  Uint8List? _after;
+  // Which pictures the reveal compares: a line's result by its index, or -1 for the
+  // original image on the before side. The after side defaults to the last line.
+  int _beforeLine = -1;
+  int? _afterLine;
   double _split = 0.5;
   bool _splitDragging = false;
   // Why the reveal cannot be shown for the selected line, when it cannot.
   String? _compareNote;
   final GlobalKey _pictureKey = GlobalKey(debugLabel: 'picture');
+  // Zoom and pan of the preview. Put back to fit after a dialog closes, so a stray drag or
+  // scroll can never leave the picture off the window.
+  final TransformationController _view = TransformationController();
   String? _previewLabel;
   String? _banner;
   String? _input;
@@ -118,10 +126,12 @@ class _HomePageState extends State<HomePage> {
   /// Settings and component downloads. A download can add operations to the catalog and
   /// clear alerts, so the catalog and preview are read again afterwards.
   Future<void> _openSettings() async {
+    _resetView();
     await showDialog<void>(
       context: context,
       builder: (context) => SettingsDialog(engine: widget.engine),
     );
+    _resetView();
     if (mounted) {
       await _refresh();
     }
@@ -249,43 +259,75 @@ class _HomePageState extends State<HomePage> {
       _selection != null &&
       _selection! < _lines.length;
 
-  /// Fetch the picture before the selected line for the reveal, at the same quality as
-  /// the result on show so the two match pixel for pixel.
+  /// The stack line the before side shows the result of, or null for the original image.
+  int? get _beforeIndex {
+    final line = _beforeLine;
+    return line >= 0 && line < _lines.length ? line : null;
+  }
+
+  /// The stack line the after side shows the result of. Last when none is chosen.
+  int get _afterIndex {
+    final line = _afterLine;
+    return line != null && line >= 0 && line < _lines.length
+        ? line
+        : _lines.length - 1;
+  }
+
+  /// Fetch the two pictures of the reveal at the same quality as the preview on show, so
+  /// they match pixel for pixel.
   Future<void> _loadBefore(int seq, String quality) async {
     if (!_compareWanted) {
-      if (_before != null || _compareNote != null) {
+      if (_before != null || _after != null || _compareNote != null) {
         setState(() {
           _before = null;
+          _after = null;
           _compareNote = null;
         });
       }
       return;
     }
-    final index = _selection!;
-    final response = await _call({
-      'op': 'preview',
-      'quality': quality,
-      'through': index > 0 ? index - 1 : 'source',
-      // The before side is the picture itself, without a selection tint.
-      'show_selection': false,
-    });
+    Future<Map<String, dynamic>?> fetch(Object through) async {
+      final response = await _call({
+        'op': 'preview',
+        'quality': quality,
+        'through': through,
+        // The reveal shows the pictures themselves, without a selection tint.
+        'show_selection': false,
+      });
+      final preview = response?['preview'];
+      return preview is Map<String, dynamic> && preview['png'] is String
+          ? preview
+          : null;
+    }
+
+    final before = await fetch(_beforeIndex ?? 'source');
+    final after = await fetch(_afterIndex);
     if (seq != _previewSeq || !mounted) {
       return;
     }
-    final preview = response?['preview'];
-    final png = preview is Map<String, dynamic> ? preview['png'] : null;
-    if (png is! String) {
-      setState(() => _before = null);
+    if (before == null || after == null) {
+      setState(() {
+        _before = null;
+        _after = null;
+      });
       return;
     }
-    final sameSize =
-        preview['width'] == _previewSize?.width.round() &&
-        preview['height'] == _previewSize?.height.round() &&
-        (preview['line_width'] as num?)?.round() == _lineSize?.width.round() &&
-        (preview['line_height'] as num?)?.round() == _lineSize?.height.round();
+    bool same(Map<String, dynamic> a, Map<String, dynamic> b) =>
+        a['width'] == b['width'] &&
+        a['height'] == b['height'] &&
+        (a['line_width'] as num?)?.round() ==
+            (b['line_width'] as num?)?.round() &&
+        (a['line_height'] as num?)?.round() ==
+            (b['line_height'] as num?)?.round();
+    final shown = _previewSize;
+    final fits =
+        same(before, after) &&
+        before['width'] == shown?.width.round() &&
+        before['height'] == shown?.height.round();
     setState(() {
-      _before = sameSize ? base64Decode(png) : null;
-      _compareNote = sameSize ? null : 'This line changes the picture\'s size, so before and after cannot be laid over each other.';
+      _before = fits ? base64Decode(before['png'] as String) : null;
+      _after = fits ? base64Decode(after['png'] as String) : null;
+      _compareNote = fits ? null : "The two pictures and the selected line's picture are not the same size, so they cannot be laid over each other. Pick lines that keep the size.";
     });
   }
 
@@ -321,11 +363,14 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  void _resetView() => _view.value = Matrix4.identity();
+
   Future<void> _add() async {
     final id = await showDialog<String>(
       context: context,
       builder: (context) => _CatalogDialog(catalog: _catalog),
     );
+    _resetView();
     if (id != null) {
       await _mutate({'op': 'insert', 'fn': id});
     }
@@ -349,6 +394,7 @@ class _HomePageState extends State<HomePage> {
         canPick: _state['image'] != null,
       ),
     );
+    _resetView();
     if (result is _PickColor) {
       await _startPicking(line, result);
     } else if (result is Map<String, dynamic>) {
@@ -1034,6 +1080,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _agentControl = false;
+    _view.dispose();
     _focus.dispose();
     _progressTimer?.cancel();
     super.dispose();
@@ -1066,7 +1113,15 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _run() async {
     final block = _runBlock();
-    if (block != null) {
+    // A second press, or a key, while a run is going must not start another.
+    if (block != null || _busy || _batchRunning) {
+      return;
+    }
+    // A real run writes files. A dry run only reports, so it needs no question.
+    if (!_dryRun && !await _confirmRun()) {
+      return;
+    }
+    if (!mounted || _busy || _batchRunning) {
       return;
     }
     setState(() {
@@ -1079,13 +1134,21 @@ class _HomePageState extends State<HomePage> {
       const Duration(milliseconds: 200),
       (_) => _pollProgress(),
     );
-    final response = await _call({
-      'op': 'batch',
-      if (_pickedList) 'files': _folderImages else 'input': _input,
-      'output': ?_output,
-      'recursive': _recursive,
-      'dry_run': _dryRun,
-    });
+    Map<String, dynamic>? response;
+    try {
+      response = await _call({
+        'op': 'batch',
+        if (_pickedList) 'files': _folderImages else 'input': _input,
+        'output': ?_output,
+        'recursive': _recursive,
+        'dry_run': _dryRun,
+      });
+    } catch (error) {
+      // Never leave the window stuck on "busy" when the call itself fails.
+      if (mounted) {
+        setState(() => _banner = 'The run failed: $error');
+      }
+    }
     _progressTimer?.cancel();
     _progressTimer = null;
     if (mounted) {
@@ -1111,6 +1174,42 @@ class _HomePageState extends State<HomePage> {
         ),
       );
     }
+  }
+
+  /// Ask before a run that writes files. Names how many images and where they go.
+  Future<bool> _confirmRun() async {
+    final count = _pickedList ? _folderImages.length : null;
+    final what = count != null
+        ? '$count dropped ${count == 1 ? 'image' : 'images'}'
+        : 'the images in ${_input ?? 'the input folder'}'
+              '${_recursive ? ' and its subfolders' : ''}';
+    final where = _output != null
+        ? 'The results are saved in $_output.'
+        : 'Each result is saved beside its original.';
+    final answer = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Run the stack?'),
+        content: Text(
+          'This processes $what and writes files. $where\n\n'
+          'Tick Dry run first to see what would happen without writing anything.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('run-cancel'),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('run-confirm'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Run'),
+          ),
+        ],
+      ),
+    );
+    _resetView();
+    return answer == true;
   }
 
   String? _runBlock() {
@@ -1945,7 +2044,86 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  bool get _comparing => _compareWanted && _before != null;
+  /// The Before and After pickers of the reveal. Lines are numbered as in the stack.
+  List<Widget> _compareChoices() {
+    String label(int index) =>
+        '${index + 1} · ${_name(_lines[index]['fn'] as String? ?? '')}';
+    Widget picker({
+      required Key key,
+      required String title,
+      required int value,
+      required List<DropdownMenuItem<int>> items,
+      required ValueChanged<int> onChanged,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('$title '),
+            DropdownButton<int>(
+              key: key,
+              value: value,
+              isDense: true,
+              items: items,
+              onChanged: (next) {
+                if (next != null) {
+                  onChanged(next);
+                }
+              },
+            ),
+          ],
+        ),
+      );
+    }
+
+    void changed() {
+      setState(() => _split = 0.5);
+      unawaited(_loadPreview());
+    }
+
+    return [
+      picker(
+        key: const Key('compare-before-line'),
+        title: 'Before',
+        value: _beforeIndex ?? -1,
+        items: [
+          const DropdownMenuItem(value: -1, child: Text('Original image')),
+          for (var i = 0; i < _lines.length; i++)
+            DropdownMenuItem(value: i, child: Text('After line ${label(i)}')),
+        ],
+        onChanged: (next) {
+          _beforeLine = next;
+          changed();
+        },
+      ),
+      picker(
+        key: const Key('compare-after-line'),
+        title: 'After',
+        value: _afterLine == null ? -1 : _afterIndex,
+        items: [
+          DropdownMenuItem(
+            value: -1,
+            child: Text(
+              _lines.isEmpty
+                  ? 'Last line'
+                  : 'Last line (${_afterIndexLabel()})',
+            ),
+          ),
+          for (var i = 0; i < _lines.length; i++)
+            DropdownMenuItem(value: i, child: Text('After line ${label(i)}')),
+        ],
+        onChanged: (next) {
+          _afterLine = next < 0 ? null : next;
+          changed();
+        },
+      ),
+    ];
+  }
+
+  String _afterIndexLabel() => '${_afterIndex + 1}';
+
+  bool get _comparing => _compareWanted && _before != null && _after != null;
 
   /// The picture itself: the line's result, or the before and after reveal.
   Widget _picture() {
@@ -1955,7 +2133,7 @@ class _HomePageState extends State<HomePage> {
     return CompareView(
       key: const Key('compare-view'),
       before: _before!,
-      after: _preview!,
+      after: _after!,
       split: _split,
       onSplit: (value) => setState(() => _split = value),
       onDragging: (on) => setState(() => _splitDragging = on),
@@ -2156,6 +2334,25 @@ class _HomePageState extends State<HomePage> {
                           },
                         ),
                       ),
+                    ListenableBuilder(
+                      listenable: _view,
+                      builder: (context, _) => _view.value.isIdentity()
+                          ? const SizedBox.shrink()
+                          : Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ActionChip(
+                                key: const Key('reset-view'),
+                                avatar: const Icon(
+                                  Icons.fit_screen_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text('Fit'),
+                                tooltip:
+                                    'Put the picture back to fit the window',
+                                onPressed: _resetView,
+                              ),
+                            ),
+                    ),
                     if (_selection != null && !_previewIsInput)
                       Padding(
                         padding: const EdgeInsets.only(right: 6),
@@ -2194,6 +2391,14 @@ class _HomePageState extends State<HomePage> {
                   ],
                 ),
               ),
+            if (_compareWanted)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: _compareChoices(),
+                ),
+              ),
             if (_compareWanted && _compareNote != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
@@ -2205,6 +2410,7 @@ class _HomePageState extends State<HomePage> {
               ),
             Expanded(
               child: InteractiveViewer(
+                transformationController: _view,
                 minScale: 0.2,
                 maxScale: 16,
                 // Dragging a marker or a box moves it, not the view.
@@ -2629,6 +2835,21 @@ class _OptionsDialogState extends State<_OptionsDialog> {
   void initState() {
     super.initState();
     _values = Map<String, dynamic>.from(widget.params);
+    // A line saved before a setting existed has no value for it. Show and send the default
+    // instead of nothing, which would read "null" and then fail to apply.
+    for (final param in _params) {
+      final key = param['key'] as String;
+      if (_values[key] == null) {
+        final kind = param['kind'];
+        _values[key] =
+            param['default'] ??
+            (kind == 'rect'
+                ? [0.0, 0.0, 0.0, 0.0]
+                : (kind == 'point' || kind == 'size' || kind == 'range')
+                ? [0.0, 0.0]
+                : null);
+      }
+    }
     HardwareKeyboard.instance.addHandler(_enterApplies);
   }
 
@@ -2666,6 +2887,15 @@ class _OptionsDialogState extends State<_OptionsDialog> {
 
   List<Map<String, dynamic>> get _params => _maps(widget.spec['params']);
 
+  /// A number typed by hand: spaces around it and a decimal comma are fine.
+  static double? _number(Object? value) {
+    if (value is num) {
+      return value.isFinite ? value.toDouble() : null;
+    }
+    final parsed = double.tryParse('$value'.trim().replaceAll(',', '.'));
+    return parsed != null && parsed.isFinite ? parsed : null;
+  }
+
   void _apply() {
     if (_closed || !mounted) {
       return;
@@ -2676,14 +2906,17 @@ class _OptionsDialogState extends State<_OptionsDialog> {
       final kind = param['kind'] as String? ?? 'string';
       final value = _values[key];
       if (kind == 'int') {
-        final parsed = int.tryParse('$value');
+        final number = _number(value);
+        final parsed = number != null && number == number.roundToDouble()
+            ? number.toInt()
+            : null;
         if (parsed == null) {
           setState(() => _error = '${param['label']} must be an integer.');
           return;
         }
         next[key] = parsed;
       } else if (kind == 'float' || kind == 'percent' || kind == 'angle') {
-        final parsed = double.tryParse('$value');
+        final parsed = _number(value);
         if (parsed == null) {
           setState(() => _error = '${param['label']} must be a number.');
           return;
@@ -2693,12 +2926,15 @@ class _OptionsDialogState extends State<_OptionsDialog> {
           kind == 'point' ||
           kind == 'size' ||
           kind == 'range') {
-        if (value is! List ||
-            value.any((item) => double.tryParse('$item') == null)) {
+        final numbers = value is List
+            ? [for (final item in value) _number(item)]
+            : const <double?>[];
+        if (numbers.length < (kind == 'rect' ? 4 : 2) ||
+            numbers.any((item) => item == null)) {
           setState(() => _error = '${param['label']} needs numbers.');
           return;
         }
-        next[key] = value.map((item) => double.parse('$item')).toList();
+        next[key] = [for (final item in numbers) item!];
       } else {
         next[key] = value;
       }
