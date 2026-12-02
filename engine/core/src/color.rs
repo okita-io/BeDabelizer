@@ -243,7 +243,10 @@ impl Operation for ColorOp {
                 "Auto white balance (white point)",
                 "white_balance",
             )
-            .input(Slot::required("color", crate::value::ValueKind::Color)),
+            .input(Slot::optional("color", crate::value::ValueKind::Color))
+            .param(Param::color("color", [255, 255, 255, 255]).label("White point").help(
+                "The color that should become white. A color line above replaces it unless Override set color is on.",
+            )),
             Kind::Colorize => spec("colorize", "Colorize", "colorize")
                 .param(Param::color("color", [255, 0, 0, 255]).label("Color"))
                 .param(
@@ -315,14 +318,6 @@ impl Operation for ColorOp {
                 "CMYK needs ImageMagick",
             ));
         }
-        if matches!(self.0, Kind::AwbPoint)
-            && !matches!(ctx.inputs.get("color"), Some(Value::Color(_)))
-        {
-            return Err(EngineError::new(
-                ErrorCode::NoProducer,
-                "white balance needs a color from a line above",
-            ));
-        }
         let mask = optional_mask(ctx)?;
         let width = ctx.image.width();
         let height = ctx.image.height();
@@ -331,7 +326,7 @@ impl Operation for ColorOp {
             Kind::Equalize => equalize(&source),
             Kind::AutoContrast => stretch(&source),
             Kind::AwbGray => gray_world(&source),
-            Kind::AwbPoint => white_point(&source, color_input(ctx)?),
+            Kind::AwbPoint => white_point(&source, ctx.color("color")?),
             Kind::Reduce => reduce(&source, ctx.i64("count")?.max(1) as usize),
             Kind::DitherFs => dither(
                 &source,
@@ -831,16 +826,6 @@ fn white_point(pixels: &[u8], color: crate::value::Rgba) -> Vec<u8> {
             ]
         })
         .collect()
-}
-
-fn color_input(ctx: &Ctx<'_>) -> Result<crate::value::Rgba> {
-    match ctx.inputs.get("color") {
-        Some(Value::Color(color)) => Ok(*color),
-        _ => Err(EngineError::new(
-            ErrorCode::NoProducer,
-            "white balance needs a color from a line above",
-        )),
-    }
 }
 
 fn reduce(pixels: &[u8], count: usize) -> Vec<u8> {

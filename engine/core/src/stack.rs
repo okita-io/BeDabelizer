@@ -500,6 +500,14 @@ fn backend_name(backend: crate::registry::Backend) -> &'static str {
     }
 }
 
+/// Whether the line asks to use its own color and not the one set above.
+fn overrides_color(line: &Line) -> bool {
+    line.params
+        .get(crate::set_color::OVERRIDE)
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
 pub(crate) fn find_producer(
     stack: &Stack,
     registry: &Registry,
@@ -522,6 +530,11 @@ pub(crate) fn find_producer(
         })
     };
     let line = &stack.lines[index];
+    // A line that overrides the set color uses its own, so nothing feeds it and nothing is
+    // checked: a color line that has gone missing or stale does not matter to it.
+    if kind == ValueKind::Color && slot == "color" && overrides_color(line) {
+        return Ok(None);
+    }
     if let Some(producer_id) = line.inputs.get(slot) {
         let Some(position) = stack
             .lines
@@ -579,11 +592,11 @@ pub(crate) fn find_producer(
             Ok(None)
         };
     };
-    // A value that a later line has already used up does not quietly feed an optional input
-    // further down. A mask a delete or fill consumed no longer limits a color tool, and a
-    // color a selection or fill consumed no longer replaces an Extend canvas fill. Name the
-    // producer with an explicit binding to use the value again.
-    if !required {
+    // A mask a later line has already used up does not quietly feed an optional input
+    // further down: a mask a delete or fill consumed no longer limits a color tool. Name the
+    // producer with an explicit binding to use it again. A color is not used up. It is the
+    // set color for every line below it, until another color line above them replaces it.
+    if !required && kind != ValueKind::Color {
         let spent = stack.lines[position + 1..index].iter().any(|between| {
             between.enabled
                 && registry.spec(&between.func).is_some_and(|spec| {

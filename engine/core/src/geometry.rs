@@ -333,9 +333,6 @@ impl Operation for Extend {
 }
 
 fn fill_color(ctx: &Ctx<'_>) -> Result<Rgba> {
-    if let Some(Value::Color(color)) = ctx.inputs.get("color") {
-        return Ok(*color);
-    }
     ctx.color("background")
 }
 

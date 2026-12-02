@@ -230,7 +230,7 @@ impl Registry {
                 format!("duplicate operation id \"{id}\""),
             ));
         }
-        self.ops.push(op);
+        self.ops.push(Box::new(crate::set_color::SetColor::new(op)));
         Ok(())
     }
 

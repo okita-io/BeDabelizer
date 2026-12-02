@@ -90,7 +90,14 @@ impl Ctx<'_> {
         read_numbers(self.param(key)?, self.params, len)
     }
 
+    /// A color setting. When a line above sets a color and this line does not override it,
+    /// that color stands in for the line's own `color` or `background` setting.
     pub fn color(&self, key: &str) -> Result<Rgba> {
+        if crate::set_color::is_primary(key)
+            && let Some(Value::Color(color)) = self.inputs.get("color")
+        {
+            return Ok(*color);
+        }
         read_color(self.param(key)?, self.params)
     }
 

@@ -101,7 +101,10 @@ fn mask_in(spec: OpSpec) -> OpSpec {
 impl Operation for SelectColor {
     fn spec(&self) -> OpSpec {
         mask_out(spec("select_color_range", "Select color range", "select_color"))
-            .input(Slot::required("color", ValueKind::Color))
+            .input(Slot::optional("color", ValueKind::Color))
+            .param(Param::color("color", [255, 255, 255, 255]).label("Color").help(
+                "The color to select. A color line above replaces it unless Override set color is on.",
+            ))
             .input(Slot::optional("point", ValueKind::Point))
             .param(Param::choices("space", &["rgb", "hsv", "lab"], "rgb").label("Space"))
             .param(
@@ -126,7 +129,7 @@ impl Operation for SelectColor {
     }
 
     fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
-        let color = require_color(ctx, "color")?;
+        let color = ctx.color("color")?;
         let tolerance = ctx.f64("tolerance")?;
         let softness = ctx.f64("softness")?;
         let space = ctx.string("space")?;
@@ -1204,7 +1207,10 @@ impl Operation for FillSelected {
                 "fill_selected",
             )
             .input(Slot::required("mask", ValueKind::Mask))
-            .input(Slot::required("color", ValueKind::Color))
+            .input(Slot::optional("color", ValueKind::Color))
+            .param(Param::color("color", [255, 255, 255, 255]).label("Color").help(
+                "The fill color. A color line above replaces it unless Override set color is on.",
+            ))
         }
     }
 
@@ -1218,7 +1224,7 @@ impl Operation for FillSelected {
         let solid = if gradient {
             Rgba::new(0, 0, 0, 255)
         } else {
-            require_color(ctx, "color")?
+            ctx.color("color")?
         };
         let from = if gradient { ctx.color("from")? } else { solid };
         let to = if gradient { ctx.color("to")? } else { solid };
@@ -1321,20 +1327,6 @@ fn require_mask<'a>(ctx: &'a Ctx<'_>, slot: &str) -> Result<&'a Mask> {
         None => Err(EngineError::new(
             ErrorCode::NoProducer,
             format!("{slot} needs a mask from a line above"),
-        )),
-    }
-}
-
-fn require_color(ctx: &Ctx<'_>, slot: &str) -> Result<Rgba> {
-    match ctx.inputs.get(slot) {
-        Some(Value::Color(color)) => Ok(*color),
-        Some(_) => Err(EngineError::new(
-            ErrorCode::BindingBroken,
-            format!("{slot} is not a color"),
-        )),
-        None => Err(EngineError::new(
-            ErrorCode::NoProducer,
-            format!("{slot} needs a color from a line above"),
         )),
     }
 }

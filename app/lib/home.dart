@@ -90,7 +90,10 @@ class _HomePageState extends State<HomePage> {
   _Picking? _picking;
   // True while a drag hovers over the Input path field. A drop there sets the input folder.
   bool _overInput = false;
+  // The same for the Output path field. A drop there sets the output folder.
+  bool _overOutput = false;
   final GlobalKey _inputFieldKey = GlobalKey(debugLabel: 'input-field');
+  final GlobalKey _outputFieldKey = GlobalKey(debugLabel: 'output-field');
   String? _output;
   bool _recursive = false;
   bool _dryRun = false;
@@ -392,6 +395,7 @@ class _HomePageState extends State<HomePage> {
         params:
             values ?? Map<String, dynamic>.from(line['params'] as Map? ?? {}),
         canPick: _state['image'] != null,
+        colorFrom: _setColorSource(line),
       ),
     );
     _resetView();
@@ -400,6 +404,21 @@ class _HomePageState extends State<HomePage> {
     } else if (result is Map<String, dynamic>) {
       await _mutate({'op': 'params', 'id': line['id'], 'params': result});
     }
+  }
+
+  /// Where the color this line gets from above comes from, like "Color preset (line 2)", or
+  /// null when no line above sets one for it.
+  String? _setColorSource(Map<String, dynamic> line) {
+    final fed = line['fed_by'];
+    final id = fed is Map ? fed['color'] : null;
+    if (id is! String) {
+      return null;
+    }
+    final index = _lines.indexWhere((item) => item['id'] == id);
+    if (index < 0) {
+      return null;
+    }
+    return '${_name(_lines[index]['fn'] as String? ?? '')} (line ${index + 1})';
   }
 
   /// Hide the options dialog and let the user click a color in the picture. The picture
@@ -871,13 +890,35 @@ class _HomePageState extends State<HomePage> {
     return KeyEventResult.handled;
   }
 
-  /// Whether a drag at [global] is over the Input path field.
-  bool _overInputField(Offset global) {
-    final box = _inputFieldKey.currentContext?.findRenderObject() as RenderBox?;
+  /// Whether a drag at [global] is over the field that [key] marks.
+  bool _overField(GlobalKey key, Offset global) {
+    final box = key.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) {
       return false;
     }
     return box.paintBounds.contains(box.globalToLocal(global));
+  }
+
+  /// Whether a drag at [global] is over the Input path field.
+  bool _overInputField(Offset global) => _overField(_inputFieldKey, global);
+
+  /// Whether a drag at [global] is over the Output path field.
+  bool _overOutputField(Offset global) => _overField(_outputFieldKey, global);
+
+  /// Something dropped on the Output path field. A folder becomes the output folder. A
+  /// file makes its own folder the output folder. Nothing is opened or previewed.
+  void _dropOnOutput(List<String> paths) {
+    if (paths.isEmpty) {
+      return;
+    }
+    final first = paths.first;
+    final folder = FileSystemEntity.isDirectorySync(first)
+        ? first
+        : File(first).parent.path;
+    setState(() {
+      _output = folder;
+      _banner = null;
+    });
   }
 
   /// Something dropped on the Input path field. A folder becomes the input folder. A file
@@ -1307,25 +1348,37 @@ class _HomePageState extends State<HomePage> {
             onDragEntered: (details) => setState(() {
               _dragging = true;
               _overInput = _overInputField(details.globalPosition);
+              _overOutput = _overOutputField(details.globalPosition);
             }),
             onDragUpdated: (details) {
-              final over = _overInputField(details.globalPosition);
-              if (over != _overInput) {
-                setState(() => _overInput = over);
+              final input = _overInputField(details.globalPosition);
+              final output = _overOutputField(details.globalPosition);
+              if (input != _overInput || output != _overOutput) {
+                setState(() {
+                  _overInput = input;
+                  _overOutput = output;
+                });
               }
             },
             onDragExited: (_) => setState(() {
               _dragging = false;
               _overInput = false;
+              _overOutput = false;
             }),
             onDragDone: (details) {
               final onInput = _overInputField(details.globalPosition);
+              final onOutput = _overOutputField(details.globalPosition);
               setState(() {
                 _dragging = false;
                 _overInput = false;
+                _overOutput = false;
               });
               final paths = [for (final file in details.files) file.path];
-              unawaited(onInput ? _dropOnInput(paths) : _handleDrop(paths));
+              if (onOutput) {
+                _dropOnOutput(paths);
+              } else {
+                unawaited(onInput ? _dropOnInput(paths) : _handleDrop(paths));
+              }
             },
             child: Stack(
               children: [
@@ -1432,7 +1485,9 @@ class _HomePageState extends State<HomePage> {
                         ),
                         alignment: Alignment.center,
                         child: Text(
-                          _overInput
+                          _overOutput
+                              ? 'Drop to save the processed images in this folder'
+                              : _overInput
                               ? "Drop to use this file's folder as the input"
                               : 'Drop an image to see the stack applied to it',
                           key: const Key('drop-message'),
@@ -2525,6 +2580,8 @@ class _HomePageState extends State<HomePage> {
               const SizedBox(width: 8),
               Expanded(
                 child: _PathField(
+                  key: _outputFieldKey,
+                  highlight: _overOutput,
                   wide: true,
                   label: 'Output path',
                   value: _output,
@@ -2814,10 +2871,14 @@ class _OptionsDialog extends StatefulWidget {
     required this.spec,
     required this.params,
     this.canPick = false,
+    this.colorFrom,
   });
 
   final Map<String, dynamic> spec;
   final Map<String, dynamic> params;
+
+  /// The line above whose color this line uses, when there is one.
+  final String? colorFrom;
 
   /// An image is open, so color fields offer the eyedropper.
   final bool canPick;
@@ -2886,6 +2947,19 @@ class _OptionsDialogState extends State<_OptionsDialog> {
   }
 
   List<Map<String, dynamic>> get _params => _maps(widget.spec['params']);
+
+  /// A color line above stands in for the setting [key] until the user takes the color back.
+  bool _setColorApplies(String key) =>
+      widget.colorFrom != null &&
+      (key == 'color' || key == 'background') &&
+      _params.any((param) => param['key'] == 'override_color');
+
+  /// The user chose a color of their own here, so it must be the one used.
+  void _takeColor(String key) {
+    if (_setColorApplies(key)) {
+      _values['override_color'] = true;
+    }
+  }
 
   /// A number typed by hand: spaces around it and a decimal comma are fine.
   static double? _number(Object? value) {
@@ -2985,47 +3059,70 @@ class _OptionsDialogState extends State<_OptionsDialog> {
     final value = _values[key];
     if (isColorParam(widget.spec['id'] as String? ?? '', param)) {
       final shown = colorFromHex('$value');
+      final usesSet =
+          _setColorApplies(key) && _values['override_color'] != true;
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              key: Key('swatch-$key'),
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                color: shown ?? Colors.transparent,
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.outline,
+            Row(
+              children: [
+                Container(
+                  key: Key('swatch-$key'),
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: shown ?? Colors.transparent,
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: shown == null
+                      ? const Icon(Icons.question_mark, size: 14)
+                      : null,
                 ),
-                borderRadius: BorderRadius.circular(6),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextFormField(
+                    key: Key('color-$key'),
+                    initialValue: '$value',
+                    decoration: InputDecoration(labelText: label),
+                    onChanged: (text) => setState(() {
+                      _values[key] = text;
+                      _takeColor(key);
+                    }),
+                  ),
+                ),
+                IconButton(
+                  key: Key('pick-$key'),
+                  tooltip: widget.canPick
+                      ? 'Pick a color from the image'
+                      : 'Open an image to pick a color from it',
+                  icon: const Icon(Icons.colorize),
+                  onPressed: widget.canPick
+                      ? () {
+                          // A color picked here is meant to be used.
+                          _takeColor(key);
+                          Navigator.pop(
+                            context,
+                            _PickColor(key, Map<String, dynamic>.from(_values)),
+                          );
+                        }
+                      : null,
+                ),
+              ],
+            ),
+            if (usesSet)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Using the color from ${widget.colorFrom}. Change this color, or turn on Override set color, to use your own.',
+                  key: Key('set-color-$key'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               ),
-              child: shown == null
-                  ? const Icon(Icons.question_mark, size: 14)
-                  : null,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextFormField(
-                key: Key('color-$key'),
-                initialValue: '$value',
-                decoration: InputDecoration(labelText: label),
-                onChanged: (text) => setState(() => _values[key] = text),
-              ),
-            ),
-            IconButton(
-              key: Key('pick-$key'),
-              tooltip: widget.canPick
-                  ? 'Pick a color from the image'
-                  : 'Open an image to pick a color from it',
-              icon: const Icon(Icons.colorize),
-              onPressed: widget.canPick
-                  ? () => Navigator.pop(
-                      context,
-                      _PickColor(key, Map<String, dynamic>.from(_values)),
-                    )
-                  : null,
-            ),
           ],
         ),
       );

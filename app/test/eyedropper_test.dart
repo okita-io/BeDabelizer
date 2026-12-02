@@ -738,7 +738,7 @@ void main() {
     await _add(tester, 'extend canvas (pixels)', 'Extend canvas (pixels)');
     await _until(tester, find.textContaining('color from Color preset'));
 
-    // Once a selection uses the color, the Extend line no longer takes it.
+    // The set color stays set after a selection uses it, so the Extend line keeps taking it.
     await tester.tap(find.text('Color preset').first);
     await tester.pump(const Duration(milliseconds: 200));
     await _add(tester, 'color range', 'Select color range');
@@ -748,11 +748,11 @@ void main() {
         .evaluate()
         .map((element) => (element.widget as Text).data ?? '')
         .single;
-    expect(extendSummary(), isNot(contains('color from')));
+    expect(extendSummary(), contains('color from Color preset'));
     expect(
       find.textContaining('color from Color preset'),
-      findsOneWidget,
-      reason: 'the selection line takes it',
+      findsNWidgets(2),
+      reason: 'the selection line and the Extend line both take it',
     );
   });
 

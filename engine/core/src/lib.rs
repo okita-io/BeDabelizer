@@ -33,6 +33,7 @@ pub mod pipeline;
 pub mod preview;
 pub mod registry;
 mod selection;
+mod set_color;
 pub mod settings;
 pub mod stack;
 mod subject;

@@ -141,11 +141,20 @@ Rules:
 2. **Per image.** In a batch, every producing line is evaluated on each image. "Color from box average" gives each image its own color.
 3. **Alert.** A line shows `⚠` when it cannot run: a required input has no producer above it, the bound producer was removed, disabled or moved below, the types no longer match, or a parameter is invalid. Hover the alert for the reason.
 4. **Stale masks.** A `Mask` belongs to the image size it was made on. If a line that changes the image size or position (resize, crop, rotate, move, flip, extend canvas) sits between the mask and its consumer, the consumer shows `⚠` ("mask is stale"). Put the selection after the geometry, or rebuild it.
-5. **Optional inputs.** Some inputs are optional, such as a `Mask` that limits a color adjustment to a selection, or a `Color` that replaces Extend canvas's fill. Without a producer, the operation uses its own settings and no alert is shown. A value that a line in between has already used, such as a color a selection consumed or a mask a delete consumed, does not carry on to an optional input further down. Bind it explicitly to use it again.
+5. **Optional inputs.** Some inputs are optional, such as a `Mask` that limits a color adjustment to a selection, or a `Color` that replaces Extend canvas's fill. Without a producer, the operation uses its own settings and no alert is shown. A mask that a line in between has already used, such as one a delete consumed, does not carry on to an optional input further down. Bind it explicitly to use it again. A color is different: it stays set for every line below it (see [Set color](#set-color)).
 6. **Alerts and running.** In preview, a line with an alert is skipped and a banner names it. A batch will not start while any enabled line has an alert.
 7. **Stable ids.** Bindings are stored by line id, not by position, so reordering keeps them when the types still line up.
 
 A stack can contain several producers of the same type. The nearest one wins unless you pick another.
+
+### Set color
+
+A color line above (Color preset, or a sampled color such as Color from coordinate) is the **set color** for the lines below it. Every operation with a color setting of its own, such as Colorize, Drop shadow, Glow, Extend canvas, Flatten alpha, the Mark operations, Fill selected and Select color range, takes the nearest color above in place of that setting. With no color above, the setting is used, so these operations work on their own.
+
+- **Override set color.** Each of those operations has this switch next to its color. With it on, the operation uses its own color and ignores any color above. Changing the color field or picking a color with the eyedropper in the options dialog turns it on for you, so a color you choose is the one used. The dialog says "Using the color from Color preset (line 2)" while a color above is in use, and the stack line shows "color from Color preset".
+- **Persists.** The set color stays set for every line below it, however many operations use it, until another color line replaces it. Select color range and Fill selected do not use it up. A line with Override set color on uses its own color and leaves the set color for the lines below it.
+- **Operations with several colors.** A gradient's from and to colors, a duotone's shadow and highlight, and a text outline and shadow have no single color to replace, so the set color does not apply to them. A text's main color does.
+- **Sampling operations.** Color from coordinate, Color from box average and the palette colors read the picture and are unchanged. They are what you put above to set a color from the image.
 
 ## Name, format, and save
 

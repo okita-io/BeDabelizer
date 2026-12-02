@@ -916,16 +916,29 @@ fn a_mask_used_up_by_a_delete_does_not_limit_the_color_tool_after_it() {
 }
 
 #[test]
-fn a_color_used_up_by_a_selection_does_not_replace_a_later_fill() {
+fn a_set_color_is_not_used_up_by_a_selection_and_override_takes_it_back() {
     let image = solid(4, 4, [200, 200, 200, 255]);
     let clear = json!({ "left": 2, "background": "#00000000" });
-    // The preset is used by the selection, so the Extend fill keeps its own transparent color.
+    // The set color stays set after the selection used it, so it fills the new area too.
     let out = run(
         &image,
         &[
             ("color_preset", json!({ "color": "white" })),
             ("select_color_range", json!({})),
             ("extend_px", clear.clone()),
+        ],
+    );
+    assert_eq!(out.pixel(0, 0), [255, 255, 255, 255]);
+    // With Override set color on, the Extend fill keeps its own transparent color.
+    let out = run(
+        &image,
+        &[
+            ("color_preset", json!({ "color": "white" })),
+            ("select_color_range", json!({})),
+            (
+                "extend_px",
+                json!({ "left": 2, "background": "#00000000", "override_color": true }),
+            ),
         ],
     );
     assert_eq!(out.pixel(0, 0), [0, 0, 0, 0]);
