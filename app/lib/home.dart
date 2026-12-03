@@ -2412,6 +2412,12 @@ class _HomePageState extends State<HomePage> {
     _zoomViewTo(percent / 100 / perPixel);
   }
 
+  /// Show the picture at 100%, one image pixel per screen point, centred in the pane.
+  void _zoomToActualSize() {
+    _resetView();
+    _zoomToPercent(100);
+  }
+
   /// The zooms the + and - buttons step through, in percent.
   static const List<double> zoomSteps = [
     1, 2, 3, 5, 6.25, 8, 10, 12.5, 16, 20, 25, 33.3, 50, 66.7, 75, 100, //
@@ -2437,7 +2443,7 @@ class _HomePageState extends State<HomePage> {
       onZoomIn: () => _stepZoom(zoomIn: true),
       onZoomOut: () => _stepZoom(zoomIn: false),
       onSet: _zoomToPercent,
-      onReset: _resetView,
+      onReset: _zoomToActualSize,
     );
   }
 

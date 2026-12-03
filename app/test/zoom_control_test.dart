@@ -145,13 +145,21 @@ void main() {
         reason: 'it cannot zoom out further',
       );
 
-      // Reset puts the picture back to fit.
+      // Reset goes to 100%, centred where the fitted picture was.
       await tester.tap(find.byKey(const Key('zoom-percent')));
       await tester.pump();
       await tester.pump();
       await tester.tap(find.byKey(const Key('zoom-reset')));
       await tester.pump();
       expect(find.byKey(const Key('zoom-popup')), findsNothing);
+      final actual = tester.getRect(picture.first);
+      expect(actual.width, closeTo(1600, 1));
+      expect(shownPercent(), '100%');
+      expect((actual.center - fitted.center).distance, lessThan(2));
+
+      // The Fit chip still fits it to the pane.
+      await tester.tap(find.byKey(const Key('reset-view')));
+      await tester.pump();
       expect(tester.getRect(picture.first), fitted);
       root.deleteSync(recursive: true);
     },

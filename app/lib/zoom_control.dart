@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// A small `( + | 100% | - )` zoom control for the preview. Clicking the percent opens a
-/// popup just above the control, where a zoom can be typed or the view reset to fit.
+/// popup just above the control, where a zoom can be typed or reset to 100%.
 class ZoomControl extends StatefulWidget {
   const ZoomControl({
     required this.percent,
@@ -23,7 +23,7 @@ class ZoomControl extends StatefulWidget {
   /// A zoom typed into the popup, in percent.
   final ValueChanged<double> onSet;
 
-  /// Back to the picture fitted to the pane.
+  /// Back to 100%, one image pixel per screen point.
   final VoidCallback onReset;
   final bool canZoomIn;
   final bool canZoomOut;
