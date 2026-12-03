@@ -170,7 +170,20 @@ void main() {
         const MethodChannel('pasteboard'),
         (call) async => switch (call.method) {
           'files' => <String>[],
-          'image' => _clipboardImage(root, clipboard),
+          'image' => () {
+            final result = _clipboardImage(root, clipboard);
+            // TEMPORARY DEBUG
+            // ignore: avoid_print
+            print(
+              'DEBUG pasteboard image -> ${result.runtimeType} '
+              '${result is String
+                  ? '$result exists=${File(result).existsSync()}'
+                  : result == null
+                  ? 'null'
+                  : 'len=${(result as Uint8List).length}'}',
+            );
+            return result;
+          }(),
           _ => null,
         },
       );
@@ -213,6 +226,18 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
         await tester.sendKeyUpEvent(paste);
       }
+      // TEMPORARY DEBUG
+      await tester.pump(const Duration(seconds: 2));
+      final pasteFolder = Directory(
+        '${Directory.systemTemp.path}/bedabelizer-paste',
+      );
+      // ignore: avoid_print
+      print(
+        'DEBUG after paste: folder exists=${pasteFolder.existsSync()} '
+        'files=${pasteFolder.existsSync() ? pasteFolder.listSync().map((e) => e.path).toList() : []} '
+        'state image=${(await engine.call({'op': 'state'}))['state']['image']} '
+        'texts=${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().where((t) => t.contains('clipboard') || t.contains('×') || t.contains('pasted') || t.contains('could')).toList()}',
+      );
       await _until(tester, find.textContaining('6×3 from 6×3'));
       expect(find.textContaining('pasted-'), findsWidgets);
       expect(
