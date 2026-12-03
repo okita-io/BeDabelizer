@@ -3,10 +3,12 @@
 //! The source image is the `background` layer. `Open file` keeps another image
 //! under a name and does not change the canvas. `Create layer` adds a transparent
 //! layer the size of the canvas and selects it, so the following operations edit
-//! that layer. `Set layer` chooses another layer. `Place` paints a named opened
-//! file onto the current layer, centered on the canvas unless the anchor says
-//! otherwise. The picture after
-//! each line is the layers flattened, top layer over the background.
+//! that layer. A layer is created above the background by default, or behind it, where
+//! it shows through the background's transparent areas. `Set layer` chooses another
+//! layer. `Place` paints a named opened file onto the current layer, centered on the
+//! canvas unless the anchor says otherwise. The picture after each line is the layers
+//! flattened: the layers behind the background in the order they were made, then the
+//! background, then the layers above it in the order they were made.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -27,6 +29,8 @@ struct Layer {
     image: Option<Image>,
     /// A later composite includes this layer. A new layer stays out until something paints it.
     touched: bool,
+    /// The layer sits behind the background and shows through where it is transparent.
+    behind: bool,
 }
 
 /// Opened files and layers for one run. Absent until the first layer operation.
@@ -127,32 +131,56 @@ impl LayerState {
         }
         let width = background.width();
         let height = background.height();
-        let mut pixels = background.to_rgba8_vec();
-        for layer in &self.layers {
-            if !layer.touched {
-                continue;
+        let paint = |pixels: &mut Vec<u8>, behind: bool| {
+            for layer in self.layers.iter().filter(|layer| layer.behind == behind) {
+                if !layer.touched {
+                    continue;
+                }
+                let Some(image) = &layer.image else {
+                    continue;
+                };
+                blit(
+                    pixels,
+                    width,
+                    height,
+                    &image.to_rgba8_vec(),
+                    image.width(),
+                    image.height(),
+                    0,
+                    0,
+                );
             }
-            let Some(image) = &layer.image else {
-                continue;
-            };
+        };
+        let has_behind = self
+            .layers
+            .iter()
+            .any(|layer| layer.touched && layer.behind);
+        let mut pixels = if has_behind {
+            // Layers behind the background, then the background over them.
+            let mut pixels = vec![0; background.to_rgba8_vec().len()];
+            paint(&mut pixels, true);
             blit(
                 &mut pixels,
                 width,
                 height,
-                &image.to_rgba8_vec(),
-                image.width(),
-                image.height(),
+                &background.to_rgba8_vec(),
+                width,
+                height,
                 0,
                 0,
             );
-        }
+            pixels
+        } else {
+            background.to_rgba8_vec()
+        };
+        paint(&mut pixels, false);
         let mut image = Image::from_rgba8(width, height, pixels).expect("the canvas size matches");
         image.metadata = background.metadata.clone();
         image.orientation = background.orientation;
         image
     }
 
-    fn create(&mut self, name: String) -> Result<()> {
+    fn create(&mut self, name: String, behind: bool) -> Result<()> {
         if self.layers.iter().any(|layer| layer.name == name) {
             return Err(duplicate_layer(&name));
         }
@@ -161,6 +189,7 @@ impl LayerState {
             name,
             image: Some(transparent(width, height)?),
             touched: false,
+            behind,
         });
         self.active = Some(self.layers.len() - 1);
         Ok(())
@@ -324,17 +353,24 @@ impl Operation for OpenFile {
 
 impl Operation for CreateLayer {
     fn spec(&self) -> OpSpec {
-        spec("create_layer", "Create layer").param(
-            Param::text("name", "Layer")
-                .label("Name")
-                .help("A transparent layer the size of the canvas. It becomes the layer that following operations edit."),
-        )
+        spec("create_layer", "Create layer")
+            .param(
+                Param::text("name", "Layer")
+                    .label("Name")
+                    .help("A transparent layer the size of the canvas. It becomes the layer that following operations edit."),
+            )
+            .param(
+                Param::choices("position", &["above", "behind"], "above")
+                    .label("Position")
+                    .help("above puts the layer over the background. behind puts it under the background, so it shows through where the background is transparent. Layers in the same position stack in the order they were made."),
+            )
     }
 
     fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
         let name = new_layer_name(&ctx.string("name")?)?;
+        let behind = ctx.string("position")? == "behind";
         ctx.layers.ensure(ctx.image);
-        ctx.layers.create(name)
+        ctx.layers.create(name, behind)
     }
 }
 

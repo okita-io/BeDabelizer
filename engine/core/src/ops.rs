@@ -916,7 +916,21 @@ impl Operation for SetFormat {
         .param(Param::color("background", [255, 255, 255, 255]).label("Background"))
     }
     fn run(&self, ctx: &mut Ctx<'_>) -> Result<()> {
-        ctx.output.apply_format(ctx.spec, ctx.params)
+        ctx.output.apply_format(ctx.spec, ctx.params)?;
+        // What a format with no alpha channel flattens onto, most specific first: this line's
+        // own color when Override set color is on, a color set above, a background typed on
+        // this line, the stack's alpha backdrop, and last the default white.
+        let from_above = matches!(ctx.inputs.get("color"), Some(Value::Color(_)));
+        let typed = ctx.params.get("background").is_some();
+        let overridden = ctx.bool(crate::set_color::OVERRIDE)?;
+        let background = match ctx.output.backdrop {
+            Some(backdrop) if !from_above && !typed && !overridden => backdrop,
+            _ => ctx.color("background")?,
+        };
+        if let Some(format) = ctx.output.format.as_mut() {
+            format.background = background;
+        }
+        Ok(())
     }
 }
 
@@ -950,7 +964,10 @@ impl Operation for Save {
                         .unwrap_or(OutputFormat::Png),
                     quality: 82,
                     lossless: false,
-                    background: Rgba::new(255, 255, 255, 255),
+                    background: ctx
+                        .output
+                        .backdrop
+                        .unwrap_or_else(|| Rgba::new(255, 255, 255, 255)),
                 });
             let bytes = io::encode(ctx.image, &format)?;
             atomic_write(&plan.path, &bytes)?;

@@ -57,7 +57,9 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-targets
 
+      # A container action, so it runs on Linux only.
       - name: Licenses
+        if: runner.os == 'Linux'
         uses: EmbarkStudios/cargo-deny-action@v2.1.4
         with:
           command: check
@@ -87,6 +89,32 @@ jobs:
           flutter config --enable-linux-desktop
           flutter config --enable-macos-desktop
           flutter config --enable-windows-desktop
+
+      # The window tests run the real engine, so the bridge library has to exist, and the
+      # video test needs ffmpeg.
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install ffmpeg
+        if: runner.os == 'Linux'
+        working-directory: ${{ github.workspace }}
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install ffmpeg
+        if: runner.os == 'macOS'
+        working-directory: ${{ github.workspace }}
+        run: brew install ffmpeg
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_ENV_HINTS: 1
+
+      - name: Install ffmpeg
+        if: runner.os == 'Windows'
+        working-directory: ${{ github.workspace }}
+        run: choco install ffmpeg -y --no-progress
+
+      - name: Build the engine library
+        working-directory: ${{ github.workspace }}/engine
+        run: cargo build -p bedabelizer-bridge
 
       - name: Dependencies
         run: flutter pub get

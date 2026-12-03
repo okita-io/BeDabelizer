@@ -182,7 +182,9 @@ fn has_alpha(ctx: &Ctx<'_>) -> bool {
         .any(|pixel| pixel[3] != 255)
 }
 
-fn name_matches(pattern: &str, name: &str) -> bool {
+/// Whether `name` matches the glob `pattern`. The case is ignored on macOS and Windows,
+/// whose file systems ignore it, and counts on every other system.
+pub(crate) fn name_matches(pattern: &str, name: &str) -> bool {
     let fold = cfg!(any(target_os = "macos", target_os = "windows"));
     let pattern = if fold {
         pattern.to_ascii_lowercase()
@@ -323,7 +325,9 @@ mod tests {
 
         let (named, rule) = finish(paint(4), source("Photo.PNG"), |stack| {
             let mut params = Params::new();
-            params.insert("pattern", json!("photo.*"));
+            // The same case as the file name, so it matches on every platform. The case rule
+            // has its own test.
+            params.insert("pattern", json!("Photo.*"));
             stack.insert_below("skip_name_matches", params);
         });
         assert_eq!(rule.as_deref(), Some("skip_name_matches"));

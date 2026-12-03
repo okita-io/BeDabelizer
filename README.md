@@ -124,6 +124,7 @@ The preview on the right shows the open image through the stack, down to the sel
 - **Boxes.** A box setting, such as Rect, Crop or Color from box average, is drawn as an outline with a handle on each corner. Drag the inside to move it and a corner to resize it. It stays inside the picture.
 - **Before and after.** A line that moves pixels around, such as a crop, works on the picture before it. While such a line is selected, the preview shows that picture with the box over it, and **Show result** switches to the line's result.
 - **Found features.** When the selected line finds something (corners, lines, regions, a template), what it found is drawn over the picture in the Features color: a ring per point, a line per line, an outline per box. Nothing is changed until a Mark line draws it into the image.
+- **Fill alpha.** **Fill alpha** shows a solid color behind transparent pixels in the preview, instead of the checkerboard. The color is always opaque. It is stored in the stack file, and **Undo** takes it back. It is also the default color that a format with no alpha channel, such as JPEG, flattens onto in **Save image** and in a batch **Run**. A color typed on a Set format line, a color set above it, or its Override set color switch comes first. With no backdrop the default is white.
 - **Compare.** **Compare** lays one picture over another, split by a vertical line: before on the left, after on the right. Drag the line, or click the picture, to move it. **Before** is the original image by default, or the result of any numbered line. **After** is the last line by default, or the result of any numbered line. It is off when the two pictures, or the selected line's picture, differ in size, as after a crop or resize, and says so instead.
 - **Selections.** When the selected line makes or uses a selection, the selected pixels are tinted red, more strongly where they are more selected. **Show selection** turns the tint off and on.
 - **Eyedropper.** Every color setting in an options dialog has an eyedropper button. It hides the dialog, turns the pointer into an eyedropper with a swatch of the color under it, and a click puts that color into the setting. It picks from the picture as it reaches that line, never from the selection tint. Esc cancels.
@@ -432,7 +433,7 @@ Examples: Find regions â†’ Crop (box) crops to the largest object. Find faces â†
 | Operation | Variants | Notes |
 | --- | --- | --- |
 | Open file | | Keeps an image under a name. Does not replace the canvas. |
-| Create layer | | A transparent layer the size of the canvas. Following operations edit it. |
+| Create layer | above or behind the background | A transparent layer the size of the canvas. Following operations edit it. **Position** is `above` by default. `behind` puts the layer under the background, where it shows through the background's transparent areas, so you can fill or edit what is behind a cut-out. Layers in the same position stack in the order they were made. |
 | Set layer | | Following operations edit this layer. `background` is the base image. |
 | Place | | Paints an opened file onto the current layer. The default position is the center of the canvas. |
 | Add text | `String` param or `String` input | Font, size, color, anchor, offset, outline, shadow. |
@@ -443,7 +444,7 @@ Examples: Find regions â†’ Crop (box) crops to the largest object. Find faces â†
 | Blend with image | file | Blend modes: normal, multiply, screen, overlay, and others. |
 | Frame | | Border plus padding to an exact size. |
 
-Open file, then Create layer, then Place puts another image on its own layer. Create layer selects that layer, so later lines edit it until Set layer names `background`.
+Open file, then Create layer, then Place puts another image on its own layer. The picture is the layers behind the background, then the background, then the layers above it. Setting Position to `behind` on Create layer makes a layer you can run operations on behind the background. Create layer selects that layer, so later lines edit it until Set layer names `background`.
 
 ### Metadata
 

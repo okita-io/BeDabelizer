@@ -17,7 +17,8 @@ use crate::error::{EngineError, ErrorCode, Result};
 /// What a server does with each request line. It returns the reply line.
 pub type Handler = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
-/// Longest request line a server will read.
+/// Longest request line a server will read. Only the Unix socket server reads requests.
+#[cfg(unix)]
 const MAX_REQUEST_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Folder that holds control sockets. `BEDABELIZER_CONTROL_DIR` overrides the default.

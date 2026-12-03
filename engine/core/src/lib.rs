@@ -40,6 +40,10 @@ mod subject;
 pub mod value;
 pub mod video;
 
+#[cfg(test)]
+mod backdrop_and_position_tests;
+#[cfg(test)]
+mod name_case_tests;
 mod values;
 #[cfg(test)]
 mod verify;

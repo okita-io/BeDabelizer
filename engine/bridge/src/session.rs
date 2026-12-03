@@ -106,7 +106,17 @@ fn control_status() -> Value {
 
 /// Calls that change what a preview would show. They stop a render that is still going.
 const EDITING_OPS: &[&str] = &[
-    "insert", "remove", "enable", "select", "params", "move", "undo", "redo", "load", "new",
+    "insert",
+    "remove",
+    "enable",
+    "select",
+    "params",
+    "move",
+    "undo",
+    "redo",
+    "load",
+    "new",
+    "set_alpha_backdrop",
 ];
 
 /// The document the window is editing.

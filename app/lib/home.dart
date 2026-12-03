@@ -121,7 +121,9 @@ class _HomePageState extends State<HomePage> {
   List<Map<String, dynamic>> get _alerts => _maps(_state['alerts']);
 
   /// When set, fills transparent preview pixels with this color. Otherwise a checkerboard.
-  Color? get _alphaBackdrop => colorFromHex(_state['alpha_backdrop'] as String?);
+  /// The backdrop is always opaque: a color with transparency cannot flatten a picture.
+  Color? get _alphaBackdrop =>
+      colorFromHex(_state['alpha_backdrop'] as String?)?.withValues(alpha: 1);
 
   int? get _selection => (_state['selection'] as num?)?.toInt();
 
@@ -2211,10 +2213,7 @@ class _HomePageState extends State<HomePage> {
         ? hexOf(color ?? _alphaBackdrop ?? const Color(0xFFFFFFFF))
         : null;
     setState(() => _busy = true);
-    final reply = await _call({
-      'op': 'set_alpha_backdrop',
-      'color': next,
-    });
+    final reply = await _call({'op': 'set_alpha_backdrop', 'color': next});
     if (!mounted) {
       return;
     }
@@ -2228,7 +2227,10 @@ class _HomePageState extends State<HomePage> {
       PreviewOnBackdrop(fill: fill, child: image);
 
   Future<void> _editAlphaBackdropColor(Color current) async {
-    final controller = TextEditingController(text: hexOf(current));
+    // Six digits: the color is always opaque.
+    final controller = TextEditingController(
+      text: hexOf(current).substring(0, 7),
+    );
     final edited = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
@@ -2237,7 +2239,8 @@ class _HomePageState extends State<HomePage> {
           key: const Key('alpha-backdrop-hex'),
           decoration: const InputDecoration(
             labelText: 'Color',
-            hintText: '#rrggbbaa',
+            hintText: '#rrggbb',
+            helperText: 'Opaque. Any transparency in the color is ignored.',
           ),
           controller: controller,
         ),

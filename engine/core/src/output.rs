@@ -123,6 +123,9 @@ pub struct OutputState {
     pub warnings: Vec<String>,
     /// The skip rule that ended this run, when one matched.
     pub skip_rule: Option<String>,
+    /// The stack's alpha backdrop. A format with no alpha channel flattens onto it unless a
+    /// Set format line or a color above says otherwise.
+    pub backdrop: Option<Rgba>,
 }
 
 impl OutputState {

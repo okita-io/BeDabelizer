@@ -36,6 +36,8 @@ pub struct Line {
 struct Snapshot {
     lines: Vec<Line>,
     selection: Option<usize>,
+    /// The stack-level settings, such as the alpha backdrop, so undo brings them back too.
+    extra: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -305,6 +307,7 @@ impl Stack {
         self.redo.push(self.snapshot());
         self.lines = previous.lines;
         self.selection = previous.selection;
+        self.extra = previous.extra;
         true
     }
 
@@ -315,6 +318,7 @@ impl Stack {
         self.undo.push(self.snapshot());
         self.lines = next.lines;
         self.selection = next.selection;
+        self.extra = next.extra;
         true
     }
 
@@ -459,28 +463,36 @@ impl Stack {
     const ALPHA_BACKDROP: &'static str = "alpha_backdrop";
 
     /// Solid color shown behind transparent pixels in the preview and used when a save
-    /// format has no alpha channel. Stored in the stack file.
+    /// format has no alpha channel. Stored in the stack file. It is always opaque: a color
+    /// with transparency cannot flatten a picture, so any alpha in the file is ignored.
     #[must_use]
     pub fn alpha_backdrop(&self) -> Option<crate::value::Rgba> {
         self.extra.get(Self::ALPHA_BACKDROP).and_then(|value| {
             value
                 .as_str()
                 .and_then(|text| crate::value::Rgba::parse_hex(text).ok())
+                .map(|color| crate::value::Rgba::new(color.r, color.g, color.b, 255))
         })
     }
 
+    /// Set or clear the backdrop, as one undoable edit. Setting what is already set is not
+    /// an edit.
     pub fn set_alpha_backdrop(&mut self, color: Option<crate::value::Rgba>) {
-        match color {
+        let color = color.map(|color| crate::value::Rgba::new(color.r, color.g, color.b, 255));
+        if color == self.alpha_backdrop() {
+            return;
+        }
+        self.edit(|stack| match color {
             Some(color) => {
-                self.extra.insert(
+                stack.extra.insert(
                     Self::ALPHA_BACKDROP.to_owned(),
                     Value::String(color.to_hex()),
                 );
             }
             None => {
-                self.extra.remove(Self::ALPHA_BACKDROP);
+                stack.extra.remove(Self::ALPHA_BACKDROP);
             }
-        }
+        });
     }
 
     fn alloc_id(&mut self) -> String {
@@ -497,6 +509,7 @@ impl Stack {
         Snapshot {
             lines: self.lines.clone(),
             selection: self.selection,
+            extra: self.extra.clone(),
         }
     }
 

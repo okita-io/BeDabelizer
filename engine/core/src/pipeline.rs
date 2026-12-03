@@ -195,6 +195,7 @@ pub(crate) fn run_lines(
     cancel: &CancelToken,
     after_line: &mut dyn FnMut(usize, &Image, &Produced, &LayerState),
 ) -> Result<()> {
+    state.output.backdrop = stack.alpha_backdrop();
     for index in range {
         cancel.check()?;
         let line = &stack.lines()[index];

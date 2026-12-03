@@ -56,11 +56,7 @@ class _CheckerboardPainter extends CustomPainter {
 
 /// Puts a checkerboard or solid fill behind [child] so alpha holes are visible.
 class PreviewOnBackdrop extends StatelessWidget {
-  const PreviewOnBackdrop({
-    required this.child,
-    this.fill,
-    super.key,
-  });
+  const PreviewOnBackdrop({required this.child, this.fill, super.key});
 
   final Widget child;
 
