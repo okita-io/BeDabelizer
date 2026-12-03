@@ -7,6 +7,7 @@ import 'package:bedabelizer/compare.dart';
 import 'package:bedabelizer/engine.dart';
 import 'package:bedabelizer/eyedropper.dart';
 import 'package:bedabelizer/marks.dart';
+import 'package:bedabelizer/preview_backdrop.dart';
 import 'package:bedabelizer/settings_panel.dart';
 import 'package:bedabelizer/video_bar.dart';
 import 'package:desktop_drop/desktop_drop.dart';
@@ -118,6 +119,9 @@ class _HomePageState extends State<HomePage> {
   List<Map<String, dynamic>> get _lines => _maps(_state['lines']);
 
   List<Map<String, dynamic>> get _alerts => _maps(_state['alerts']);
+
+  /// When set, fills transparent preview pixels with this color. Otherwise a checkerboard.
+  Color? get _alphaBackdrop => colorFromHex(_state['alpha_backdrop'] as String?);
 
   int? get _selection => (_state['selection'] as num?)?.toInt();
 
@@ -2183,15 +2187,119 @@ class _HomePageState extends State<HomePage> {
   /// The picture itself: the line's result, or the before and after reveal.
   Widget _picture() {
     if (!_comparing) {
-      return Image.memory(_preview!, fit: BoxFit.fill, gaplessPlayback: true);
+      return _onAlphaBackdrop(
+        _alphaBackdrop,
+        Image.memory(_preview!, fit: BoxFit.fill, gaplessPlayback: true),
+      );
     }
     return CompareView(
       key: const Key('compare-view'),
       before: _before!,
       after: _after!,
       split: _split,
+      backdrop: _alphaBackdrop,
       onSplit: (value) => setState(() => _split = value),
       onDragging: (on) => setState(() => _splitDragging = on),
+    );
+  }
+
+  Future<void> _setAlphaBackdrop({required bool enabled, Color? color}) async {
+    if (_busy) {
+      return;
+    }
+    final next = enabled
+        ? hexOf(color ?? _alphaBackdrop ?? const Color(0xFFFFFFFF))
+        : null;
+    setState(() => _busy = true);
+    final reply = await _call({
+      'op': 'set_alpha_backdrop',
+      'color': next,
+    });
+    if (!mounted) {
+      return;
+    }
+    setState(() => _busy = false);
+    if (reply == null) {
+      return;
+    }
+  }
+
+  Widget _onAlphaBackdrop(Color? fill, Widget image) =>
+      PreviewOnBackdrop(fill: fill, child: image);
+
+  Future<void> _editAlphaBackdropColor(Color current) async {
+    final controller = TextEditingController(text: hexOf(current));
+    final edited = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Backdrop color'),
+        content: TextField(
+          key: const Key('alpha-backdrop-hex'),
+          decoration: const InputDecoration(
+            labelText: 'Color',
+            hintText: '#rrggbbaa',
+          ),
+          controller: controller,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    final parsed = colorFromHex(edited);
+    if (parsed == null || !mounted) {
+      return;
+    }
+    await _setAlphaBackdrop(enabled: true, color: parsed);
+  }
+
+  Widget _alphaBackdropChip() {
+    final enabled = _alphaBackdrop != null;
+    final color = _alphaBackdrop ?? const Color(0xFFFFFFFF);
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FilterChip(
+            key: const Key('alpha-backdrop'),
+            avatar: const Icon(Icons.layers_outlined, size: 16),
+            label: const Text('Fill alpha'),
+            tooltip:
+                'Solid color behind transparency; checkerboard when off. '
+                'JPEG export uses this color when alpha is flattened.',
+            selected: enabled,
+            onSelected: (on) =>
+                unawaited(_setAlphaBackdrop(enabled: on, color: color)),
+          ),
+          if (enabled)
+            IconButton(
+              key: const Key('alpha-backdrop-color'),
+              tooltip: 'Backdrop color',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => unawaited(_editAlphaBackdropColor(color)),
+              icon: Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(
+                  color: color,
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -2209,7 +2317,12 @@ class _HomePageState extends State<HomePage> {
         line.isEmpty ||
         (points.isEmpty && boxes.isEmpty && marks.isEmpty)) {
       if (!_comparing || shown == null || shown.isEmpty) {
-        return Center(child: Image.memory(_preview!, gaplessPlayback: true));
+        return Center(
+          child: _onAlphaBackdrop(
+            _alphaBackdrop,
+            Image.memory(_preview!, gaplessPlayback: true),
+          ),
+        );
       }
       // The picture at its own size, or smaller to fit, as a plain image would be.
       return Center(
@@ -2374,6 +2487,7 @@ class _HomePageState extends State<HomePage> {
                 child: Row(
                   children: [
                     Expanded(child: _previewTitle()),
+                    _alphaBackdropChip(),
                     if (_hasSelection)
                       Padding(
                         padding: const EdgeInsets.only(right: 6),

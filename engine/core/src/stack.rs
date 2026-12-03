@@ -456,6 +456,33 @@ impl Stack {
             .any(|line| line.enabled && line.func == "save")
     }
 
+    const ALPHA_BACKDROP: &'static str = "alpha_backdrop";
+
+    /// Solid color shown behind transparent pixels in the preview and used when a save
+    /// format has no alpha channel. Stored in the stack file.
+    #[must_use]
+    pub fn alpha_backdrop(&self) -> Option<crate::value::Rgba> {
+        self.extra.get(Self::ALPHA_BACKDROP).and_then(|value| {
+            value
+                .as_str()
+                .and_then(|text| crate::value::Rgba::parse_hex(text).ok())
+        })
+    }
+
+    pub fn set_alpha_backdrop(&mut self, color: Option<crate::value::Rgba>) {
+        match color {
+            Some(color) => {
+                self.extra.insert(
+                    Self::ALPHA_BACKDROP.to_owned(),
+                    Value::String(color.to_hex()),
+                );
+            }
+            None => {
+                self.extra.remove(Self::ALPHA_BACKDROP);
+            }
+        }
+    }
+
     fn alloc_id(&mut self) -> String {
         loop {
             self.next_id += 1;
@@ -762,6 +789,19 @@ mod tests {
                 .iter()
                 .any(|alert| alert.code == ErrorCode::NoProducer)
         );
+    }
+
+    #[test]
+    fn alpha_backdrop_round_trips_in_the_stack_file() {
+        let mut stack = Stack::new();
+        assert!(stack.alpha_backdrop().is_none());
+        let color = crate::value::Rgba::new(240, 240, 240, 255);
+        stack.set_alpha_backdrop(Some(color));
+        assert_eq!(stack.alpha_backdrop(), Some(color));
+        let again = Stack::from_json(&stack.to_json().unwrap()).unwrap();
+        assert_eq!(again.alpha_backdrop(), Some(color));
+        stack.set_alpha_backdrop(None);
+        assert!(stack.alpha_backdrop().is_none());
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:bedabelizer/preview_backdrop.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// A before and after reveal. The picture before the selected line shows left of a
@@ -15,11 +16,15 @@ class CompareView extends StatefulWidget {
     required this.split,
     required this.onSplit,
     this.onDragging,
+    this.backdrop,
     super.key,
   });
 
   final Uint8List before;
   final Uint8List after;
+
+  /// Solid fill behind transparent pixels, or null for the checkerboard.
+  final Color? backdrop;
 
   /// Where the line is, from 0 (all after) to 1 (all before).
   final double split;
@@ -87,6 +92,11 @@ class _CompareViewState extends State<CompareView> {
           child: Stack(
             fit: StackFit.expand,
             children: [
+              Positioned.fill(
+                child: widget.backdrop != null
+                    ? ColoredBox(color: widget.backdrop!)
+                    : const CheckerboardBackground(),
+              ),
               Image.memory(
                 widget.after,
                 key: const Key('compare-after'),
