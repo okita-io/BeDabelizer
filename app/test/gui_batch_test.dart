@@ -170,7 +170,7 @@ void main() {
         const MethodChannel('pasteboard'),
         (call) async => switch (call.method) {
           'files' => <String>[],
-          'image' => clipboard,
+          'image' => _clipboardImage(root, clipboard),
           _ => null,
         },
       );
@@ -804,6 +804,18 @@ Future<void> dragFiles(
     await send('performOperation', paths);
     await tester.pump();
   }
+}
+
+/// What the pasteboard plugin's `image` call returns: the picture's bytes, or on Windows the
+/// path of a file that holds them, which the package reads and deletes.
+Object? _clipboardImage(Directory root, Uint8List? bytes) {
+  if (bytes == null || !Platform.isWindows) {
+    return bytes;
+  }
+  final file = File(
+    '${root.path}${Platform.pathSeparator}clipboard-${DateTime.now().microsecondsSinceEpoch}.png',
+  )..writeAsBytesSync(bytes);
+  return file.path;
 }
 
 class _Files extends FileSelectorPlatform {

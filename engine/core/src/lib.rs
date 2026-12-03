@@ -44,6 +44,8 @@ pub mod video;
 mod backdrop_and_position_tests;
 #[cfg(test)]
 mod name_case_tests;
+#[cfg(test)]
+mod path_prefix_tests;
 mod values;
 #[cfg(test)]
 mod verify;

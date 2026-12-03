@@ -207,9 +207,12 @@ pub fn list_images(root: &Path, recursive: bool) -> Result<Vec<PathBuf>> {
             format!("{} is not a folder", root.display()),
         ));
     }
-    let root = root
-        .canonicalize()
-        .map_err(|err| EngineError::new(ErrorCode::Io, format!("{}: {err}", root.display())))?;
+    // The paths go back to the window, which compares them with the paths it was given, so
+    // they must not carry the prefix Windows adds when it canonicalizes.
+    let root =
+        plain_path(root.canonicalize().map_err(|err| {
+            EngineError::new(ErrorCode::Io, format!("{}: {err}", root.display()))
+        })?);
     let (mut candidates, _unreadable) = discover(&root, recursive)?;
     candidates.sort_by(|left, right| {
         natural_cmp(&sort_key(&root, &left.path), &sort_key(&root, &right.path))
@@ -218,6 +221,29 @@ pub fn list_images(root: &Path, recursive: bool) -> Result<Vec<PathBuf>> {
         .into_iter()
         .map(|candidate| candidate.path)
         .collect())
+}
+
+/// `text` without the `\\?\` prefix that Windows puts on a canonical path: `\\?\C:\a` is
+/// `C:\a` and `\\?\UNC\host\share` is `\\host\share`. `None` when there is no such prefix.
+pub(crate) fn strip_verbatim(text: &str) -> Option<String> {
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return Some(format!(r"\\{rest}"));
+    }
+    let rest = text.strip_prefix(r"\\?\")?;
+    let mut chars = rest.chars();
+    let drive = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
+    (drive && chars.next() == Some(':')).then(|| rest.to_owned())
+}
+
+/// A canonical path as other programs write it. Only Windows paths change.
+fn plain_path(path: PathBuf) -> PathBuf {
+    if !cfg!(windows) {
+        return path;
+    }
+    match strip_verbatim(&path.to_string_lossy()) {
+        Some(text) => PathBuf::from(text),
+        None => path,
+    }
 }
 
 /// Run `stack` on every readable image in `input`, writing into `output`.

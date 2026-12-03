@@ -1763,7 +1763,7 @@ mod tests {
             .map(|path| {
                 path.as_str()
                     .unwrap()
-                    .rsplit('/')
+                    .rsplit(['/', '\\'])
                     .next()
                     .unwrap()
                     .to_owned()
