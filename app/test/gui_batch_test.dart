@@ -170,20 +170,7 @@ void main() {
         const MethodChannel('pasteboard'),
         (call) async => switch (call.method) {
           'files' => <String>[],
-          'image' => () {
-            final result = _clipboardImage(root, clipboard);
-            // TEMPORARY DEBUG
-            // ignore: avoid_print
-            print(
-              'DEBUG pasteboard image -> ${result.runtimeType} '
-              '${result is String
-                  ? '$result exists=${File(result).existsSync()}'
-                  : result == null
-                  ? 'null'
-                  : 'len=${(result as Uint8List).length}'}',
-            );
-            return result;
-          }(),
+          'image' => _clipboardImage(root, clipboard),
           _ => null,
         },
       );
@@ -215,9 +202,23 @@ void main() {
 
       clipboard = Uint8List.fromList(_png(6, 3, [200, 40, 10]));
       if (Platform.isWindows) {
-        // The simulated Ctrl+V did not reach the window on the Windows runner, so the
-        // button stands in there. macOS and Linux still press the shortcut.
-        await tester.tap(find.byKey(const Key('paste-image')));
+        // On Windows the pasteboard package reads the picture from a file with real async
+        // file I/O, which does not finish on the test's fake clock. So the paste runs on the
+        // real clock until the pasted file is written. The button pastes the same way the
+        // shortcut does.
+        await tester.runAsync(() async {
+          await tester.tap(find.byKey(const Key('paste-image')));
+          final folder = Directory(
+            '${Directory.systemTemp.path}${Platform.pathSeparator}bedabelizer-paste',
+          );
+          for (var i = 0; i < 100; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+            if (folder.existsSync() &&
+                folder.listSync().any((e) => e.path.contains('pasted-'))) {
+              break;
+            }
+          }
+        });
       } else {
         final paste = Platform.isMacOS
             ? LogicalKeyboardKey.metaLeft
@@ -226,18 +227,6 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
         await tester.sendKeyUpEvent(paste);
       }
-      // TEMPORARY DEBUG
-      await tester.pump(const Duration(seconds: 2));
-      final pasteFolder = Directory(
-        '${Directory.systemTemp.path}/bedabelizer-paste',
-      );
-      // ignore: avoid_print
-      print(
-        'DEBUG after paste: folder exists=${pasteFolder.existsSync()} '
-        'files=${pasteFolder.existsSync() ? pasteFolder.listSync().map((e) => e.path).toList() : []} '
-        'state image=${(await engine.call({'op': 'state'}))['state']['image']} '
-        'texts=${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().where((t) => t.contains('clipboard') || t.contains('×') || t.contains('pasted') || t.contains('could')).toList()}',
-      );
       await _until(tester, find.textContaining('6×3 from 6×3'));
       expect(find.textContaining('pasted-'), findsWidgets);
       expect(

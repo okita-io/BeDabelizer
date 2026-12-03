@@ -187,10 +187,13 @@ mod tests {
     #[test]
     fn unrestricted_mode_allows_any_path_but_still_normalizes() {
         let roots = Roots::new(&[], true).unwrap();
-        assert_eq!(
-            roots.resolve("/tmp/a/../b.png").unwrap(),
-            PathBuf::from("/tmp/b.png")
-        );
+        // An absolute path in this platform's own form, so nothing but the `..` changes.
+        let (given, want) = if cfg!(windows) {
+            (r"C:\tmp\a\..\b.png", r"C:\tmp\b.png")
+        } else {
+            ("/tmp/a/../b.png", "/tmp/b.png")
+        };
+        assert_eq!(roots.resolve(given).unwrap(), PathBuf::from(want));
         assert_eq!(roots.describe(), vec!["(any path)".to_owned()]);
     }
 }
