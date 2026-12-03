@@ -1490,7 +1490,7 @@ mod tests {
         let names = |list: Vec<PathBuf>| -> Vec<String> {
             list.iter()
                 .map(|path| {
-                    path.strip_prefix(root.join("in").canonicalize().unwrap())
+                    path.strip_prefix(plain_path(root.join("in").canonicalize().unwrap()))
                         .unwrap()
                         .display()
                         .to_string()

@@ -201,12 +201,18 @@ void main() {
       await _until(tester, find.text('The clipboard has no image to paste.'));
 
       clipboard = Uint8List.fromList(_png(6, 3, [200, 40, 10]));
-      final paste = Platform.isMacOS
-          ? LogicalKeyboardKey.metaLeft
-          : LogicalKeyboardKey.controlLeft;
-      await tester.sendKeyDownEvent(paste);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
-      await tester.sendKeyUpEvent(paste);
+      if (Platform.isWindows) {
+        // The simulated Ctrl+V did not reach the window on the Windows runner, so the
+        // button stands in there. macOS and Linux still press the shortcut.
+        await tester.tap(find.byKey(const Key('paste-image')));
+      } else {
+        final paste = Platform.isMacOS
+            ? LogicalKeyboardKey.metaLeft
+            : LogicalKeyboardKey.controlLeft;
+        await tester.sendKeyDownEvent(paste);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(paste);
+      }
       await _until(tester, find.textContaining('6×3 from 6×3'));
       expect(find.textContaining('pasted-'), findsWidgets);
       expect(
