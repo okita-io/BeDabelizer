@@ -93,9 +93,11 @@ class _CompareViewState extends State<CompareView> {
             fit: StackFit.expand,
             children: [
               Positioned.fill(
-                child: widget.backdrop != null
-                    ? ColoredBox(color: widget.backdrop!)
-                    : const CheckerboardBackground(),
+                child: ClipRect(
+                  child: widget.backdrop != null
+                      ? ColoredBox(color: widget.backdrop!)
+                      : const CheckerboardBackground(),
+                ),
               ),
               Image.memory(
                 widget.after,

@@ -320,6 +320,14 @@ class _EyedropperViewState extends State<EyedropperView> {
 ///
 /// With [onMove] set it can be dragged. The callbacks use raw pointer events rather than a
 /// gesture, so the preview's own pan and zoom cannot take the drag away from the marker.
+/// Claims a drag that starts on [child] in the gesture arena, so the preview around it
+/// never starts to pan. The pointer events themselves still reach the Listener above.
+Widget claimDrag(Widget child) => GestureDetector(
+  behavior: HitTestBehavior.opaque,
+  onPanStart: (_) {},
+  child: child,
+);
+
 class PointMarker extends StatelessWidget {
   const PointMarker({
     required this.label,
@@ -368,36 +376,44 @@ class PointMarker extends StatelessWidget {
               : (event) => onMove!(event.position),
           onPointerUp: onMove == null ? null : (_) => onDone?.call(),
           onPointerCancel: onMove == null ? null : (_) => onDone?.call(),
-          child: Row(
-            key: Key('point-marker-$label'),
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              CustomPaint(
-                size: const Size.square(_size),
-                painter: _Crosshair(
-                  dragging ? Theme.of(context).colorScheme.primary : color,
+          child: _claimIf(
+            onMove != null,
+            Row(
+              key: Key('point-marker-$label'),
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CustomPaint(
+                  size: const Size.square(_size),
+                  painter: _Crosshair(
+                    dragging ? Theme.of(context).colorScheme.primary : color,
+                  ),
                 ),
-              ),
-              Container(
-                margin: const EdgeInsets.only(left: 2),
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(4),
+                Container(
+                  margin: const EdgeInsets.only(left: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    outside ? '$label (outside)' : label,
+                    style: TextStyle(color: color, fontSize: 10),
+                  ),
                 ),
-                child: Text(
-                  outside ? '$label (outside)' : label,
-                  style: TextStyle(color: color, fontSize: 10),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 }
+
+Widget _claimIf(bool claim, Widget child) => claim ? claimDrag(child) : child;
 
 class _Crosshair extends CustomPainter {
   const _Crosshair(this.color);
@@ -483,7 +499,7 @@ class BoxOutline extends StatelessWidget {
         onPointerMove: (event) => onMove?.call(event.position),
         onPointerUp: (_) => onDone?.call(),
         onPointerCancel: (_) => onDone?.call(),
-        child: child ?? const SizedBox.expand(),
+        child: claimDrag(child ?? const SizedBox.expand()),
       ),
     );
   }

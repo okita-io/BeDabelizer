@@ -112,7 +112,7 @@ Units follow the operation. A `Rect` in "Crop (percent)" is 0 to 100 on each axi
 
 ## Working on the preview
 
-The preview on the right shows the open image through the stack, down to the selected line. Above it is the image's path, which wraps when it is long, and a title such as `archer_attack_s111_00001_.png (1/108) · 1024×1024 from 832×1248`: the file name, its place in the folder being browsed, the size shown, and the size of the original. Zoom with the trackpad or mouse wheel and drag to pan.
+The preview on the right shows the open image through the stack, down to the selected line. Above it is the image's path, which wraps when it is long, and a title such as `archer_attack_s111_00001_.png (1/108) · 1024×1024 from 832×1248`: the file name, its place in the folder being browsed, the size shown, and the size of the original. Zoom with the trackpad or mouse wheel and drag to pan. Zoom in up to 16 times, or out to see the picture from a distance, until its longest side is 64 points; a picture already smaller than that does not zoom out. **Fit** appears while the view is zoomed or moved and puts it back. Transparent areas show a checkerboard, or the **Fill alpha** color, that stops exactly at the picture's edges.
 
 - **Open by dragging.** Drop an image on the window to preview it. Drop a folder to browse it from its first image. Drop a file on the **Input path** field to use that file's folder as the input.
 - **Paste.** ⌘V (Ctrl+V on Windows and Linux), or the clipboard button at the top, opens what the clipboard holds: image files copied in the file manager, as if they were dropped, or a picture such as a screenshot, which is kept as a temporary PNG named `pasted-<date>-<time>.png`. A text field with the cursor keeps ⌘V for itself.

@@ -18,6 +18,30 @@ class CheckerboardBackground extends StatelessWidget {
   }
 }
 
+/// The dark squares of a checkerboard over [size], starting at the top left. Squares at the
+/// right and bottom edges are cut to fit, so nothing is drawn outside [size]: a painter does
+/// not clip, and full squares there would show past the picture's edge.
+@visibleForTesting
+List<Rect> checkerSquares(Size size, double square) {
+  if (square <= 0 || size.isEmpty) {
+    return const [];
+  }
+  final bounds = Offset.zero & size;
+  final cols = (size.width / square).ceil();
+  final rows = (size.height / square).ceil();
+  return [
+    for (var row = 0; row < rows; row++)
+      for (var col = 0; col < cols; col++)
+        if ((row + col).isOdd)
+          Rect.fromLTWH(
+            col * square,
+            row * square,
+            square,
+            square,
+          ).intersect(bounds),
+  ];
+}
+
 class _CheckerboardPainter extends CustomPainter {
   _CheckerboardPainter({
     required this.square,
@@ -33,19 +57,9 @@ class _CheckerboardPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final lightPaint = Paint()..color = light;
     final darkPaint = Paint()..color = dark;
-    canvas.drawRect(Rect.fromLTWH(0, 0, size.width, size.height), lightPaint);
-    final cols = (size.width / square).ceil();
-    final rows = (size.height / square).ceil();
-    for (var row = 0; row < rows; row++) {
-      for (var col = 0; col < cols; col++) {
-        if ((row + col).isEven) {
-          continue;
-        }
-        canvas.drawRect(
-          Rect.fromLTWH(col * square, row * square, square, square),
-          darkPaint,
-        );
-      }
+    canvas.drawRect(Offset.zero & size, lightPaint);
+    for (final rect in checkerSquares(size, square)) {
+      canvas.drawRect(rect, darkPaint);
     }
   }
 
@@ -68,10 +82,13 @@ class PreviewOnBackdrop extends StatelessWidget {
     return Stack(
       fit: StackFit.passthrough,
       children: [
+        // Clipped as well, so the backdrop can never show past the picture's edge.
         Positioned.fill(
-          child: fill != null
-              ? ColoredBox(color: fill!)
-              : const CheckerboardBackground(),
+          child: ClipRect(
+            child: fill != null
+                ? ColoredBox(color: fill!)
+                : const CheckerboardBackground(),
+          ),
         ),
         child,
       ],
