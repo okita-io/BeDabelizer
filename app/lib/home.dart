@@ -2306,6 +2306,43 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// The preview has nothing drawn over it, so the picture fills the pane with no margin.
+  bool _plainPreview() {
+    final shown = _previewSize;
+    final line = _lineSize;
+    final marks = _previewIsInput ? PreviewMarks.empty : _marks;
+    return shown == null ||
+        line == null ||
+        shown.isEmpty ||
+        line.isEmpty ||
+        (_selectedPoints().isEmpty &&
+            _selectedBoxes().isEmpty &&
+            marks.isEmpty);
+  }
+
+  /// The longest side, in screen points, the picture can be zoomed out to.
+  static const double smallestPreview = 64;
+
+  /// How far the preview can zoom out: until the picture, as it is shown at fit, has its
+  /// longest side at [smallestPreview] points. A picture already that small cannot zoom out.
+  double _minZoom(BoxConstraints pane) {
+    final shown = _previewSize;
+    if (shown == null || shown.isEmpty) {
+      return 1;
+    }
+    // The same fit the preview uses: its own size, or smaller to fit, with a margin around
+    // it when markers are drawn.
+    final margin = _plainPreview() ? 0.0 : 48.0;
+    final fit = [
+      1.0,
+      (pane.maxWidth - 2 * margin) / shown.width,
+      (pane.maxHeight - 2 * margin) / shown.height,
+    ].reduce((a, b) => a < b ? a : b).clamp(0.01, 1.0);
+    final longest =
+        (shown.width > shown.height ? shown.width : shown.height) * fit;
+    return (smallestPreview / longest).clamp(0.0, 1.0);
+  }
+
   /// The preview picture, with a marker on each point the selected line uses.
   Widget _previewWithMarkers() {
     final shown = _previewSize;
@@ -2314,11 +2351,8 @@ class _HomePageState extends State<HomePage> {
     final boxes = _selectedBoxes();
     // Marks belong to the line's result, so the picture before the line leaves them off.
     final marks = _previewIsInput ? PreviewMarks.empty : _marks;
-    if (shown == null ||
-        line == null ||
-        shown.isEmpty ||
-        line.isEmpty ||
-        (points.isEmpty && boxes.isEmpty && marks.isEmpty)) {
+    // The null checks repeat what _plainPreview() covers, so the code below can use both.
+    if (_plainPreview() || shown == null || line == null) {
       if (!_comparing || shown == null || shown.isEmpty) {
         return Center(
           child: _onAlphaBackdrop(
@@ -2581,14 +2615,36 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
             Expanded(
-              child: InteractiveViewer(
-                transformationController: _view,
-                minScale: 0.2,
-                maxScale: 16,
-                // Dragging a marker or a box moves it, not the view.
-                panEnabled:
-                    _markerDrag == null && _boxDrag == null && !_splitDragging,
-                child: _previewWithMarkers(),
+              child: LayoutBuilder(
+                builder: (context, pane) {
+                  final minZoom = _minZoom(pane);
+                  // The view cannot shrink past its pan boundary, so the boundary is as large
+                  // as the smallest zoom needs: at that zoom the boundary is the pane, which
+                  // holds the picture in the middle. Closer in, it leaves that much room to
+                  // pan, never unbounded, and Fit brings the picture back.
+                  // A picture that cannot zoom out keeps no margin, as before, so it
+                  // cannot be panned at its fitted size.
+                  final room = minZoom >= 1
+                      ? 0.0
+                      : (1 / minZoom - 1) / 2 + 0.01;
+                  return InteractiveViewer(
+                    key: const Key('preview-viewer'),
+                    transformationController: _view,
+                    // Zoom out to see the picture from a distance, down to 64 points across.
+                    minScale: minZoom,
+                    maxScale: 16,
+                    boundaryMargin: EdgeInsets.symmetric(
+                      horizontal: pane.maxWidth * room,
+                      vertical: pane.maxHeight * room,
+                    ),
+                    // Dragging a marker or a box moves it, not the view.
+                    panEnabled:
+                        _markerDrag == null &&
+                        _boxDrag == null &&
+                        !_splitDragging,
+                    child: _previewWithMarkers(),
+                  );
+                },
               ),
             ),
             if (_videoPath != null && _videoFrames > 0)
