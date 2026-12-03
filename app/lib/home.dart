@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,6 +11,7 @@ import 'package:bedabelizer/marks.dart';
 import 'package:bedabelizer/preview_backdrop.dart';
 import 'package:bedabelizer/settings_panel.dart';
 import 'package:bedabelizer/video_bar.dart';
+import 'package:bedabelizer/zoom_control.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -2330,17 +2332,113 @@ class _HomePageState extends State<HomePage> {
     if (shown == null || shown.isEmpty) {
       return 1;
     }
-    // The same fit the preview uses: its own size, or smaller to fit, with a margin around
-    // it when markers are drawn.
+    final longest =
+        (shown.width > shown.height ? shown.width : shown.height) *
+        _fitScale(pane);
+    return (smallestPreview / longest).clamp(0.0, 1.0);
+  }
+
+  /// How much the preview picture is shrunk to fit the pane: its own size, or smaller to
+  /// fit, with a margin around it when markers are drawn. The same fit the preview uses.
+  double _fitScale(BoxConstraints pane) {
+    final shown = _previewSize;
+    if (shown == null || shown.isEmpty) {
+      return 1;
+    }
     final margin = _plainPreview() ? 0.0 : 48.0;
-    final fit = [
+    return [
       1.0,
       (pane.maxWidth - 2 * margin) / shown.width,
       (pane.maxHeight - 2 * margin) / shown.height,
     ].reduce((a, b) => a < b ? a : b).clamp(0.01, 1.0);
-    final longest =
-        (shown.width > shown.height ? shown.width : shown.height) * fit;
-    return (smallestPreview / longest).clamp(0.0, 1.0);
+  }
+
+  /// The largest zoom of the view, relative to fit.
+  static const double largestZoom = 16;
+
+  /// The last size of the preview pane, for the zoom control.
+  BoxConstraints? _pane;
+
+  /// Screen points per image pixel at a view zoom of 1 (fitted). The image is the one at the
+  /// shown line, not the preview, which can be a reduced copy.
+  double? _pointsPerPixel() {
+    final pane = _pane;
+    final shown = _previewSize;
+    if (pane == null || shown == null || shown.isEmpty) {
+      return null;
+    }
+    final line = _lineSize;
+    final pixels = line != null && !line.isEmpty ? line.width : shown.width;
+    return shown.width * _fitScale(pane) / pixels;
+  }
+
+  /// The view's zoom relative to fit, read from its x axis. `getMaxScaleOnAxis` would
+  /// report 1 when zoomed out, because the z axis is not scaled.
+  double _viewScale() {
+    final m = _view.value.storage;
+    return math.sqrt(m[0] * m[0] + m[1] * m[1]);
+  }
+
+  /// The zoom on show, in percent of the image's own size.
+  double _zoomPercent() => (_pointsPerPixel() ?? 1) * _viewScale() * 100;
+
+  /// Zoom the view to [viewScale] (relative to fit) about the middle of the pane, kept
+  /// within the zoom limits.
+  void _zoomViewTo(double viewScale) {
+    final pane = _pane;
+    if (pane == null) {
+      return;
+    }
+    final target = viewScale.clamp(_minZoom(pane), largestZoom);
+    final current = _viewScale();
+    if (current <= 0) {
+      return;
+    }
+    final k = target / current;
+    final cx = pane.maxWidth / 2;
+    final cy = pane.maxHeight / 2;
+    _view.value = Matrix4.translationValues(cx, cy, 0)
+      ..multiply(Matrix4.diagonal3Values(k, k, k))
+      ..multiply(Matrix4.translationValues(-cx, -cy, 0))
+      ..multiply(_view.value);
+  }
+
+  /// Zoom to [percent] of the image's own size.
+  void _zoomToPercent(double percent) {
+    final perPixel = _pointsPerPixel();
+    if (perPixel == null || perPixel <= 0) {
+      return;
+    }
+    _zoomViewTo(percent / 100 / perPixel);
+  }
+
+  /// The zooms the + and - buttons step through, in percent.
+  static const List<double> zoomSteps = [
+    1, 2, 3, 5, 6.25, 8, 10, 12.5, 16, 20, 25, 33.3, 50, 66.7, 75, 100, //
+    125, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400, 3200,
+  ];
+
+  /// The next step above (or below) the zoom on show.
+  void _stepZoom({required bool zoomIn}) {
+    final now = _zoomPercent();
+    final next = zoomIn
+        ? zoomSteps.firstWhere((p) => p > now * 1.001, orElse: () => now * 2)
+        : zoomSteps.lastWhere((p) => p < now * 0.999, orElse: () => now / 2);
+    _zoomToPercent(next);
+  }
+
+  Widget _zoomControl() {
+    final pane = _pane;
+    final scale = _viewScale();
+    return ZoomControl(
+      percent: _zoomPercent(),
+      canZoomIn: scale < largestZoom * 0.999,
+      canZoomOut: pane != null && scale > _minZoom(pane) * 1.001,
+      onZoomIn: () => _stepZoom(zoomIn: true),
+      onZoomOut: () => _stepZoom(zoomIn: false),
+      onSet: _zoomToPercent,
+      onReset: _resetView,
+    );
   }
 
   /// The preview picture, with a marker on each point the selected line uses.
@@ -2617,6 +2715,7 @@ class _HomePageState extends State<HomePage> {
             Expanded(
               child: LayoutBuilder(
                 builder: (context, pane) {
+                  _pane = pane;
                   final minZoom = _minZoom(pane);
                   // The view cannot shrink past its pan boundary, so the boundary is as large
                   // as the smallest zoom needs: at that zoom the boundary is the pane, which
@@ -2627,12 +2726,12 @@ class _HomePageState extends State<HomePage> {
                   final room = minZoom >= 1
                       ? 0.0
                       : (1 / minZoom - 1) / 2 + 0.01;
-                  return InteractiveViewer(
+                  final viewer = InteractiveViewer(
                     key: const Key('preview-viewer'),
                     transformationController: _view,
                     // Zoom out to see the picture from a distance, down to 64 points across.
                     minScale: minZoom,
-                    maxScale: 16,
+                    maxScale: largestZoom,
                     boundaryMargin: EdgeInsets.symmetric(
                       horizontal: pane.maxWidth * room,
                       vertical: pane.maxHeight * room,
@@ -2643,6 +2742,20 @@ class _HomePageState extends State<HomePage> {
                         _boxDrag == null &&
                         !_splitDragging,
                     child: _previewWithMarkers(),
+                  );
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      viewer,
+                      Positioned(
+                        right: 8,
+                        bottom: 8,
+                        child: ListenableBuilder(
+                          listenable: _view,
+                          builder: (context, _) => _zoomControl(),
+                        ),
+                      ),
+                    ],
                   );
                 },
               ),
