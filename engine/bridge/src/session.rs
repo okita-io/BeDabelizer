@@ -343,13 +343,17 @@ fn export_image(job: &PreviewJob, path: &std::path::Path) -> Result<Value, Engin
         &CancelToken::new(),
     )?;
     drop(cache);
+    let flatten_onto = job
+        .stack
+        .alpha_backdrop()
+        .unwrap_or_else(|| Rgba::new(255, 255, 255, 255));
     let bytes = io::encode(
         &rendered.image,
         &FormatState {
             format,
             quality: 90,
             lossless: true,
-            background: Rgba::new(255, 255, 255, 255),
+            background: flatten_onto,
         },
     )?;
     io::atomic_write(path, &bytes)?;
@@ -891,6 +895,20 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
         }
         "redo" => {
             session.stack.redo();
+            Ok(json!({}))
+        }
+        "set_alpha_backdrop" => {
+            let color = match value.get("color") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(text)) => Some(Rgba::parse_hex(text)?),
+                _ => {
+                    return Err(EngineError::new(
+                        ErrorCode::Usage,
+                        "color must be a hex string or null",
+                    ));
+                }
+            };
+            session.stack.set_alpha_backdrop(color);
             Ok(json!({}))
         }
         "open_image" => {
