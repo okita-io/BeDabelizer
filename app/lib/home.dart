@@ -105,6 +105,12 @@ class _HomePageState extends State<HomePage> {
   bool _batchRunning = false;
   bool _agentControl = false;
   String? _controlSocket;
+
+  /// What the Settings dialog shows for agent control; follows `_agentControl`.
+  final ValueNotifier<({bool on, String? socket})> _agentState = ValueNotifier((
+    on: false,
+    socket: null,
+  ));
   int _rev = 0;
 
   /// Bumped whenever the document's image is (re)opened, so the Image path field shows the
@@ -144,7 +150,11 @@ class _HomePageState extends State<HomePage> {
     _resetView();
     await showDialog<void>(
       context: context,
-      builder: (context) => SettingsDialog(engine: widget.engine),
+      builder: (context) => SettingsDialog(
+        engine: widget.engine,
+        agentControl: _agentState,
+        onAgentControl: _setAgentControl,
+      ),
     );
     _resetView();
     if (mounted) {
@@ -1098,6 +1108,7 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _agentControl = running;
       _controlSocket = control['socket'] as String?;
+      _agentState.value = (on: _agentControl, socket: _controlSocket);
     });
     if (running) {
       unawaited(_watchChanges());
@@ -1137,6 +1148,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _agentControl = false;
+    _agentState.dispose();
     _view.dispose();
     _focus.dispose();
     _progressTimer?.cancel();
@@ -1613,21 +1625,34 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         const Divider(height: 1),
+        // Only a status line: the switch lives in Settings.
         Tooltip(
           message: _agentControl
-              ? 'Agents can edit this window. Socket: ${_controlSocket ?? ''}'
-              : 'Let the command line and AI agents edit this window',
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
-            child: Row(
-              children: [
-                const Expanded(child: Text('Allow agents to control this app')),
-                Switch(
-                  key: const Key('agent-control'),
-                  value: _agentControl,
-                  onChanged: _busy ? null : _setAgentControl,
-                ),
-              ],
+              ? 'Agents can edit this window. Socket: ${_controlSocket ?? ''}. Turn off in Settings.'
+              : 'Agent control is off. Turn it on in Settings.',
+          child: InkWell(
+            key: const Key('agent-status'),
+            onTap: _openSettings,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 2),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.smart_toy_outlined,
+                    size: 14,
+                    color: _agentControl
+                        ? Theme.of(context).colorScheme.primary
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    _agentControl
+                        ? 'Agents can edit this window'
+                        : 'Agent control off',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
