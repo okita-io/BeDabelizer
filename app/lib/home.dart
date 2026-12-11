@@ -2487,7 +2487,16 @@ class _HomePageState extends State<HomePage> {
           FilterChip(
             key: const Key('alpha-backdrop'),
             visualDensity: VisualDensity.compact,
-            avatar: const Icon(Icons.layers_outlined, size: 16),
+            // On reads as on: a check, the theme's accent fill and an accent outline.
+            avatar: Icon(
+              enabled ? Icons.check : Icons.layers_outlined,
+              size: 16,
+            ),
+            showCheckmark: false,
+            selectedColor: Theme.of(context).colorScheme.primaryContainer,
+            side: enabled
+                ? BorderSide(color: Theme.of(context).colorScheme.primary)
+                : null,
             label: const Text('Fill alpha'),
             tooltip:
                 'Solid color behind transparency; checkerboard when off. '
@@ -2496,6 +2505,12 @@ class _HomePageState extends State<HomePage> {
             onSelected: (on) =>
                 unawaited(_setAlphaBackdrop(enabled: on, color: color)),
           ),
+          if (enabled)
+            Text(
+              'Backdrop',
+              key: const Key('alpha-backdrop-label'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           if (enabled)
             IconButton(
               key: const Key('alpha-backdrop-color'),
