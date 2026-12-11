@@ -216,16 +216,23 @@ void main() {
       final engine = _FakeEngine();
       await tester.pumpWidget(BeDabelizerApp(engine: engine));
       await tester.pumpAndSettle();
-      expect(find.text('Allow agents to control this app'), findsOneWidget);
+      // The switch lives in Settings now (QoL 5); the stack pane has a status line.
+      expect(find.text('Allow agents to control this app'), findsNothing);
       expect(engine.calls.any((call) => call['op'] == 'wait_change'), isFalse);
 
+      await tester.tap(find.byKey(const Key('settings')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('agent-control')));
       await tester.pumpAndSettle();
       expect(engine.calls.any((call) => call['op'] == 'control_start'), isTrue);
       expect(
-        tester.widget<Switch>(find.byKey(const Key('agent-control'))).value,
+        tester
+            .widget<SwitchListTile>(find.byKey(const Key('agent-control')))
+            .value,
         isTrue,
       );
+      await tester.tap(find.byKey(const Key('settings-done')));
+      await tester.pumpAndSettle();
       expect(engine.calls.any((call) => call['op'] == 'wait_change'), isTrue);
 
       // Someone else edits the document. The window picks it up without any tap.
@@ -235,11 +242,15 @@ void main() {
       // The line shows its operation name in more than one place, so any match will do.
       expect(find.textContaining('flip_h'), findsWidgets);
 
+      await tester.tap(find.byKey(const Key('settings')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('agent-control')));
       await tester.pumpAndSettle();
       expect(engine.calls.any((call) => call['op'] == 'control_stop'), isTrue);
       expect(
-        tester.widget<Switch>(find.byKey(const Key('agent-control'))).value,
+        tester
+            .widget<SwitchListTile>(find.byKey(const Key('agent-control')))
+            .value,
         isFalse,
       );
     },

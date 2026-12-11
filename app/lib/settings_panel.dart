@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:bedabelizer/engine.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Settings: optional components to download, each behind its license, and how the
@@ -9,9 +10,21 @@ import 'package:material_ui/material_ui.dart';
 /// Nothing is downloaded until the user reads and accepts the component's license. The
 /// engine does the downloading and checks every file against a pinned checksum.
 class SettingsDialog extends StatefulWidget {
-  const SettingsDialog({required this.engine, super.key});
+  const SettingsDialog({
+    required this.engine,
+    this.agentControl,
+    this.onAgentControl,
+    super.key,
+  });
 
   final Engine engine;
+
+  /// Whether agents may control the app, and the socket they use. Null hides the
+  /// switch (for a dialog opened without a window behind it).
+  final ValueListenable<({bool on, String? socket})>? agentControl;
+
+  /// Turns agent control on or off. The switch itself is unchanged from the old toolbar.
+  final Future<void> Function(bool on)? onAgentControl;
 
   @override
   State<SettingsDialog> createState() => _SettingsDialogState();
@@ -35,6 +48,27 @@ class _SettingsDialogState extends State<SettingsDialog> {
     _scroll.dispose();
     super.dispose();
   }
+
+  Widget _agentSection(
+    ValueListenable<({bool on, String? socket})> control,
+  ) => ValueListenableBuilder(
+    valueListenable: control,
+    builder: (context, value, _) => SwitchListTile(
+      key: const Key('agent-control'),
+      contentPadding: EdgeInsets.zero,
+      title: const Text('Allow agents to control this app'),
+      subtitle: Text(
+        value.on
+            ? 'On. The command line and AI agents can edit this window. Socket: ${value.socket ?? ''}'
+            : 'Off. Turn on to let the command line and AI agents edit this window.',
+      ),
+      secondary: const Icon(Icons.smart_toy_outlined),
+      value: value.on,
+      onChanged: widget.onAgentControl == null
+          ? null
+          : (on) => unawaited(widget.onAgentControl!(on)),
+    ),
+  );
 
   List<Map<String, dynamic>> _list(Object? value) => [
     if (value is List)
@@ -328,10 +362,18 @@ class _SettingsDialogState extends State<SettingsDialog> {
       content: SizedBox(
         width: 680,
         child: status == null
-            ? Center(
-                child: _error == null
-                    ? const CircularProgressIndicator()
-                    : Text(_error!),
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // The agent switch does not depend on the component list loading.
+                  if (widget.agentControl != null)
+                    _agentSection(widget.agentControl!),
+                  Center(
+                    child: _error == null
+                        ? const CircularProgressIndicator()
+                        : Text(_error!),
+                  ),
+                ],
               )
             // The scrollbar is always drawn, so a dialog taller than the window shows
             // that there is more below.
@@ -346,6 +388,10 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (widget.agentControl != null) ...[
+                        _agentSection(widget.agentControl!),
+                        const Divider(height: 24),
+                      ],
                       if (status['gpu'] is Map) ...[
                         _gpuSection(status['gpu'] as Map<String, dynamic>),
                         const Divider(height: 24),

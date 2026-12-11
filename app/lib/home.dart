@@ -105,7 +105,16 @@ class _HomePageState extends State<HomePage> {
   bool _batchRunning = false;
   bool _agentControl = false;
   String? _controlSocket;
+
+  /// What the Settings dialog shows for agent control; follows `_agentControl`.
+  final ValueNotifier<({bool on, String? socket})> _agentState = ValueNotifier((
+    on: false,
+    socket: null,
+  ));
   int _rev = 0;
+
+  /// Operation ids added this session, newest first, for the top of the Add dialog.
+  final List<String> _recentOperations = [];
 
   /// Bumped whenever the document's image is (re)opened, so the Image path field shows the
   /// loaded path again even when a typed edit left it different from an unchanged document.
@@ -144,7 +153,11 @@ class _HomePageState extends State<HomePage> {
     _resetView();
     await showDialog<void>(
       context: context,
-      builder: (context) => SettingsDialog(engine: widget.engine),
+      builder: (context) => SettingsDialog(
+        engine: widget.engine,
+        agentControl: _agentState,
+        onAgentControl: _setAgentControl,
+      ),
     );
     _resetView();
     if (mounted) {
@@ -386,10 +399,18 @@ class _HomePageState extends State<HomePage> {
   Future<void> _add() async {
     final id = await showDialog<String>(
       context: context,
-      builder: (context) => _CatalogDialog(catalog: _catalog),
+      builder: (context) =>
+          _CatalogDialog(catalog: _catalog, recent: _recentOperations),
     );
     _resetView();
     if (id != null) {
+      // Most recent first, no repeats, a handful kept. Lasts until the app closes.
+      _recentOperations
+        ..remove(id)
+        ..insert(0, id);
+      if (_recentOperations.length > 5) {
+        _recentOperations.removeLast();
+      }
       await _mutate({'op': 'insert', 'fn': id});
     }
   }
@@ -1098,6 +1119,7 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _agentControl = running;
       _controlSocket = control['socket'] as String?;
+      _agentState.value = (on: _agentControl, socket: _controlSocket);
     });
     if (running) {
       unawaited(_watchChanges());
@@ -1137,6 +1159,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _agentControl = false;
+    _agentState.dispose();
     _view.dispose();
     _focus.dispose();
     _progressTimer?.cancel();
@@ -1613,21 +1636,34 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         const Divider(height: 1),
+        // Only a status line: the switch lives in Settings.
         Tooltip(
           message: _agentControl
-              ? 'Agents can edit this window. Socket: ${_controlSocket ?? ''}'
-              : 'Let the command line and AI agents edit this window',
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
-            child: Row(
-              children: [
-                const Expanded(child: Text('Allow agents to control this app')),
-                Switch(
-                  key: const Key('agent-control'),
-                  value: _agentControl,
-                  onChanged: _busy ? null : _setAgentControl,
-                ),
-              ],
+              ? 'Agents can edit this window. Socket: ${_controlSocket ?? ''}. Turn off in Settings.'
+              : 'Agent control is off. Turn it on in Settings.',
+          child: InkWell(
+            key: const Key('agent-status'),
+            onTap: _openSettings,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 2),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.smart_toy_outlined,
+                    size: 14,
+                    color: _agentControl
+                        ? Theme.of(context).colorScheme.primary
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    _agentControl
+                        ? 'Agents can edit this window'
+                        : 'Agent control off',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1722,7 +1758,7 @@ class _HomePageState extends State<HomePage> {
     final selected = _selection == index;
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final dim = enabled ? 1.0 : 0.45;
+    final dim = enabled ? 1.0 : 0.6;
     return Semantics(
       container: true,
       selected: selected,
@@ -1834,9 +1870,11 @@ class _HomePageState extends State<HomePage> {
                                       style: text.bodySmall?.copyWith(
                                         fontSize: 10.5,
                                         height: 1.15,
-                                        color: alert.isEmpty
-                                            ? scheme.onSurfaceVariant
-                                            : scheme.error,
+                                        color: alert.isNotEmpty
+                                            ? scheme.error
+                                            : selected
+                                            ? scheme.onSecondaryContainer
+                                            : scheme.onSurfaceVariant,
                                       ),
                                     ),
                                   ),
@@ -2462,7 +2500,16 @@ class _HomePageState extends State<HomePage> {
           FilterChip(
             key: const Key('alpha-backdrop'),
             visualDensity: VisualDensity.compact,
-            avatar: const Icon(Icons.layers_outlined, size: 16),
+            // On reads as on: a check, the theme's accent fill and an accent outline.
+            avatar: Icon(
+              enabled ? Icons.check : Icons.layers_outlined,
+              size: 16,
+            ),
+            showCheckmark: false,
+            selectedColor: Theme.of(context).colorScheme.primaryContainer,
+            side: enabled
+                ? BorderSide(color: Theme.of(context).colorScheme.primary)
+                : null,
             label: const Text('Fill alpha'),
             tooltip:
                 'Solid color behind transparency; checkerboard when off. '
@@ -2471,6 +2518,12 @@ class _HomePageState extends State<HomePage> {
             onSelected: (on) =>
                 unawaited(_setAlphaBackdrop(enabled: on, color: color)),
           ),
+          if (enabled)
+            Text(
+              'Backdrop',
+              key: const Key('alpha-backdrop-label'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           if (enabled)
             IconButton(
               key: const Key('alpha-backdrop-color'),
@@ -2623,6 +2676,58 @@ class _HomePageState extends State<HomePage> {
         : zoomSteps.lastWhere((p) => p < now * 0.999, orElse: () => now / 2);
     _zoomToPercent(next);
   }
+
+  /// Thin position bars on the right and bottom edges while the picture is zoomed in, so
+  /// it is clear how much lies outside the pane and where the view is.
+  Widget _scrollIndicators(BoxConstraints pane) => IgnorePointer(
+    child: ListenableBuilder(
+      listenable: _view,
+      builder: (context, _) {
+        final m = _view.value.storage;
+        final s = _viewScale();
+        if (s <= 1.001 || pane.maxWidth <= 0 || pane.maxHeight <= 0) {
+          return const SizedBox.shrink();
+        }
+        final color = Theme.of(context).colorScheme.onSurface
+            .withValues(alpha: 0.6);
+        double start(double translation, double extent) =>
+            (-translation / s / extent).clamp(0.0, 1 - 1 / s);
+        final x = start(m[12], pane.maxWidth);
+        final y = start(m[13], pane.maxHeight);
+        return Stack(
+          key: const Key('scroll-indicators'),
+          children: [
+            Positioned(
+              key: const Key('scroll-indicator-x'),
+              left: x * pane.maxWidth,
+              width: pane.maxWidth / s,
+              bottom: 2,
+              height: 4,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            Positioned(
+              key: const Key('scroll-indicator-y'),
+              top: y * pane.maxHeight,
+              height: pane.maxHeight / s,
+              right: 2,
+              width: 4,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 
   Widget _zoomControl() {
     final pane = _pane;
@@ -2780,7 +2885,7 @@ class _HomePageState extends State<HomePage> {
     final picking = _picking;
     if (picking != null) {
       return ColoredBox(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
         child: Column(
           children: [
             Padding(
@@ -2817,7 +2922,8 @@ class _HomePageState extends State<HomePage> {
       );
     }
     return ColoredBox(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      // One step up the same ramp as the stack pane (surface), not the far end of it.
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
       child: Column(
         children: [
           Padding(
@@ -2967,80 +3073,105 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
             Expanded(
-              child: LayoutBuilder(
-                builder: (context, pane) {
-                  _pane = pane;
-                  final minZoom = _minZoom(pane);
-                  // The view cannot shrink past its pan boundary, so the boundary is as large
-                  // as the smallest zoom needs: at that zoom the boundary is the pane, which
-                  // holds the picture in the middle. Closer in, it leaves that much room to
-                  // pan, never unbounded, and Fit brings the picture back.
-                  // A picture that cannot zoom out keeps no margin, as before, so it
-                  // cannot be panned at its fitted size.
-                  final room = minZoom >= 1
-                      ? 0.0
-                      : (1 / minZoom - 1) / 2 + 0.01;
-                  final viewer = InteractiveViewer(
-                    key: const Key('preview-viewer'),
-                    transformationController: _view,
-                    // Zoom out to see the picture from a distance, down to 64 points across.
-                    minScale: minZoom,
-                    maxScale: largestZoom,
-                    boundaryMargin: EdgeInsets.symmetric(
-                      horizontal: pane.maxWidth * room,
-                      vertical: pane.maxHeight * room,
-                    ),
-                    // Dragging a marker or a box moves it, not the view.
-                    panEnabled:
-                        _markerDrag == null &&
-                        _boxDrag == null &&
-                        !_splitDragging,
-                    child: _previewWithMarkers(),
-                  );
-                  return Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Semantics(
-                        container: true,
-                        image: true,
-                        label: _previewLabel == null
-                            ? 'Preview'
-                            : 'Preview: ${[?_imageName(), _previewLabel!].join(', ')}',
-                        child: viewer,
-                      ),
-                      Positioned(
-                        right: 8,
-                        bottom: 8,
-                        child: ListenableBuilder(
-                          listenable: _view,
-                          builder: (context, _) => Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              // Next to the zoom it undoes, so the header above the
-                              // picture keeps its layout while zooming.
-                              if (!_view.value.isIdentity())
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  child: ActionChip(
-                                    key: const Key('reset-view'),
-                                    visualDensity: VisualDensity.compact,
-                                    avatar: const Icon(
-                                      Icons.fit_screen_outlined,
-                                      size: 16,
-                                    ),
-                                    label: const Text('Fit'),
-                                    tooltip: 'Put the picture back to fit the window',
-                                    onPressed: _resetView,
-                                  ),
-                                ),
-                              _zoomControl(),
-                            ],
+              child: Stack(
+                children: [
+                  // The controls have a strip of their own below the picture, so they
+                  // never cover its corner. The strip is fixed, so the pane (and the
+                  // fit) do not change when the zoom popup opens.
+                  Positioned.fill(
+                    bottom: 52,
+                    child: LayoutBuilder(
+                      builder: (context, pane) {
+                        if (_pane != pane) {
+                          // The zoom bar below the picture reads the pane size, and is built
+                          // before this runs.
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) {
+                              setState(() {});
+                            }
+                          });
+                        }
+                        _pane = pane;
+                        final minZoom = _minZoom(pane);
+                        // The view cannot shrink past its pan boundary, so the boundary is as large
+                        // as the smallest zoom needs: at that zoom the boundary is the pane, which
+                        // holds the picture in the middle. Closer in, it leaves that much room to
+                        // pan, never unbounded, and Fit brings the picture back.
+                        // A picture that cannot zoom out keeps no margin, as before, so it
+                        // cannot be panned at its fitted size.
+                        final room = minZoom >= 1
+                            ? 0.0
+                            : (1 / minZoom - 1) / 2 + 0.01;
+                        final viewer = InteractiveViewer(
+                          key: const Key('preview-viewer'),
+                          transformationController: _view,
+                          // Zoom out to see the picture from a distance, down to 64 points across.
+                          minScale: minZoom,
+                          maxScale: largestZoom,
+                          boundaryMargin: EdgeInsets.symmetric(
+                            horizontal: pane.maxWidth * room,
+                            vertical: pane.maxHeight * room,
                           ),
-                        ),
+                          // Dragging a marker or a box moves it, not the view.
+                          panEnabled:
+                              _markerDrag == null &&
+                              _boxDrag == null &&
+                              !_splitDragging,
+                          child: _previewWithMarkers(),
+                        );
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Semantics(
+                              container: true,
+                              image: true,
+                              label: _previewLabel == null
+                                  ? 'Preview'
+                                  : 'Preview: ${[?_imageName(), _previewLabel!].join(', ')}',
+                              child: viewer,
+                            ),
+                            _scrollIndicators(pane),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                  Positioned(
+                    right: 12,
+                    bottom: 4,
+                    child: ListenableBuilder(
+                      listenable: _view,
+                      builder: (context, _) => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ActionChip(
+                            key: const Key('reset-view'),
+                            visualDensity: VisualDensity.compact,
+                            avatar: const Icon(
+                              Icons.fit_screen_outlined,
+                              size: 16,
+                            ),
+                            label: const Text('Fit'),
+                            tooltip: 'Put the picture back to fit the window',
+                            onPressed: _view.value.isIdentity()
+                                ? null
+                                : _resetView,
+                          ),
+                          const SizedBox(width: 6),
+                          ActionChip(
+                            key: const Key('actual-size'),
+                            visualDensity: VisualDensity.compact,
+                            label: const Text('100%'),
+                            tooltip: 'One image pixel per screen point',
+                            onPressed: _zoomToActualSize,
+                          ),
+                          const SizedBox(width: 6),
+                          _zoomControl(),
+                        ],
                       ),
-                    ],
-                  );
-                },
+                    ),
+                  ),
+                ],
               ),
             ),
             if (_videoPath != null && _videoFrames > 0)
@@ -3339,9 +3470,12 @@ List<Map<String, dynamic>> _maps(Object? value) {
 }
 
 class _CatalogDialog extends StatefulWidget {
-  const _CatalogDialog({required this.catalog});
+  const _CatalogDialog({required this.catalog, this.recent = const []});
 
   final List<Map<String, dynamic>> catalog;
+
+  /// Ids of operations added lately, newest first. Shown on top while nothing is filtered.
+  final List<String> recent;
 
   @override
   State<_CatalogDialog> createState() => _CatalogDialogState();
@@ -3382,8 +3516,63 @@ class _CatalogDialogState extends State<_CatalogDialog> {
       return inGroup &&
           (query.isEmpty || id.contains(query) || name.contains(query));
     }).toList();
+    final recent = _query.isEmpty && _group == null
+        ? [
+            for (final id in widget.recent)
+              for (final spec in widget.catalog)
+                if (spec['id'] == id) spec,
+          ]
+        : <Map<String, dynamic>>[];
+    final total = widget.catalog.length;
+    Widget tile(Map<String, dynamic> spec) => ListTile(
+      dense: true,
+      visualDensity: VisualDensity.compact,
+      leading: CategoryBadge(category: spec['category'] as String?),
+      title: Text(
+        spec['name'] as String? ?? '',
+        style: const TextStyle(fontSize: 13),
+      ),
+      subtitle: Text(
+        '${spec['category']}',
+        style: const TextStyle(fontSize: 11),
+      ),
+      // Operations whose heavy step can run on the GPU (Settings).
+      trailing: spec['gpu'] == true
+          ? Tooltip(
+              message: 'Can run on the GPU (Settings, Enable GPU)',
+              child: Container(
+                key: Key('gpu-tag-${spec['id']}'),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  'GPU',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ),
+            )
+          : null,
+      onTap: () => Navigator.pop(context, spec['id'] as String),
+    );
     return AlertDialog(
-      title: const Text('Add operation'),
+      title: Row(
+        children: [
+          const Expanded(child: Text('Add operation')),
+          IconButton(
+            key: const Key('catalog-close'),
+            tooltip: 'Close (Esc)',
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.close),
+          ),
+        ],
+      ),
       content: SizedBox(
         width: 460,
         height: 460,
@@ -3424,57 +3613,35 @@ class _CatalogDialogState extends State<_CatalogDialog> {
                   ),
               ],
             ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  matches.length == total
+                      ? '$total operations'
+                      : '${matches.length} of $total operations',
+                  key: const Key('catalog-count'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ),
             Expanded(
               child: ListView(
                 children: [
-                  for (final spec in matches)
-                    ListTile(
-                      dense: true,
-                      visualDensity: VisualDensity.compact,
-                      leading: CategoryBadge(
-                        category: spec['category'] as String?,
+                  if (recent.isNotEmpty) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                      child: Text(
+                        'Recent',
+                        key: const Key('catalog-recent'),
+                        style: Theme.of(context).textTheme.labelMedium,
                       ),
-                      title: Text(
-                        spec['name'] as String? ?? '',
-                        style: const TextStyle(fontSize: 13),
-                      ),
-                      subtitle: Text(
-                        '${spec['category']}',
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                      // Operations whose heavy step can run on the GPU (Settings).
-                      trailing: spec['gpu'] == true
-                          ? Tooltip(
-                              message:
-                                  'Can run on the GPU (Settings, Enable GPU)',
-                              child: Container(
-                                key: Key('gpu-tag-${spec['id']}'),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .primary,
-                                  ),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  'GPU',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .primary,
-                                  ),
-                                ),
-                              ),
-                            )
-                          : null,
-                      onTap: () => Navigator.pop(context, spec['id'] as String),
                     ),
+                    for (final spec in recent) tile(spec),
+                    const Divider(),
+                  ],
+                  for (final spec in matches) tile(spec),
                 ],
               ),
             ),
