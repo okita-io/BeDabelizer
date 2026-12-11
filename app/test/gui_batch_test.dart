@@ -706,7 +706,7 @@ void main() {
     },
   );
 
-  testWidgets('a long image path is shown whole, left aligned and wrapped', (
+  testWidgets('a long image path stays on one line, left aligned', (
     tester,
   ) async {
     final engine = FfiEngine(background: false);
@@ -747,17 +747,13 @@ void main() {
     final text = tester.widget<TextField>(field);
     expect(
       text.maxLines,
-      greaterThan(1),
-      reason: 'a long path wraps instead of being cut',
+      1,
+      reason: 'the preview header stays on one line (the tooltip shows it all)',
     );
     final editable = tester.getRect(
       find.descendant(of: field, matching: find.byType(EditableText)),
     );
-    expect(
-      editable.height,
-      greaterThan(24),
-      reason: 'this path needs more than one line',
-    );
+    expect(editable.height, lessThan(30), reason: 'one line high');
 
     // The batch bar's folder paths are wide and wrap the same way, and line up.
     final input = find.widgetWithText(TextField, 'Input path');

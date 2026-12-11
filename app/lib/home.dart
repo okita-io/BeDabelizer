@@ -106,6 +106,10 @@ class _HomePageState extends State<HomePage> {
   bool _agentControl = false;
   String? _controlSocket;
   int _rev = 0;
+
+  /// Bumped whenever the document's image is (re)opened, so the Image path field shows the
+  /// loaded path again even when a typed edit left it different from an unchanged document.
+  int _imageRevision = 0;
   String? _batchProgress;
   Timer? _progressTimer;
 
@@ -162,6 +166,9 @@ class _HomePageState extends State<HomePage> {
       final response = await widget.engine.call(request);
       if (!mounted) {
         return response;
+      }
+      if (request['op'] == 'open_image' && response['ok'] == true) {
+        _imageRevision++;
       }
       if (response['ok'] != true) {
         // A preview the engine cancelled because a newer request or an edit replaced it.
@@ -1122,6 +1129,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _syncFromEngine() async {
+    _imageRevision++;
     await _call({'op': 'state'});
     await _loadPreview();
   }
@@ -1307,47 +1315,56 @@ class _HomePageState extends State<HomePage> {
         onPointerDown: (_) => _focus.requestFocus(),
         child: Scaffold(
           appBar: AppBar(
-            title: const Text('BeDabelizer'),
+            title: Semantics(header: true, child: const Text('BeDabelizer')),
             actions: [
-              TextButton(
-                onPressed: _busy ? null : _openImage,
-                child: const Text('Open image'),
-              ),
-              TextButton(
-                onPressed: _busy ? null : _openStack,
-                child: const Text('Open stack'),
-              ),
-              TextButton(
-                onPressed: _busy ? null : _saveStack,
-                child: const Text('Save stack'),
-              ),
-              TextButton(
-                onPressed: _busy ? null : () => _mutate({'op': 'new'}),
-                child: const Text('New'),
-              ),
-              IconButton(
-                tooltip: 'Undo',
-                onPressed: _busy ? null : () => _mutate({'op': 'undo'}),
-                icon: const Icon(Icons.undo),
-              ),
-              IconButton(
-                tooltip: 'Redo',
-                onPressed: _busy ? null : () => _mutate({'op': 'redo'}),
-                icon: const Icon(Icons.redo),
-              ),
-              IconButton(
-                key: const Key('paste-image'),
-                tooltip: Platform.isMacOS
-                    ? 'Paste image (⌘V)'
-                    : 'Paste image (Ctrl+V)',
-                onPressed: _busy ? null : _paste,
-                icon: const Icon(Icons.content_paste),
-              ),
-              IconButton(
-                key: const Key('settings'),
-                tooltip: 'Settings and downloads',
-                onPressed: _openSettings,
-                icon: const Icon(Icons.settings_outlined),
+              Semantics(
+                container: true,
+                label: 'Toolbar',
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton(
+                      onPressed: _busy ? null : _openImage,
+                      child: const Text('Open image'),
+                    ),
+                    TextButton(
+                      onPressed: _busy ? null : _openStack,
+                      child: const Text('Open stack'),
+                    ),
+                    TextButton(
+                      onPressed: _busy ? null : _saveStack,
+                      child: const Text('Save stack'),
+                    ),
+                    TextButton(
+                      onPressed: _busy ? null : () => _mutate({'op': 'new'}),
+                      child: const Text('New'),
+                    ),
+                    IconButton(
+                      tooltip: 'Undo',
+                      onPressed: _busy ? null : () => _mutate({'op': 'undo'}),
+                      icon: const Icon(Icons.undo),
+                    ),
+                    IconButton(
+                      tooltip: 'Redo',
+                      onPressed: _busy ? null : () => _mutate({'op': 'redo'}),
+                      icon: const Icon(Icons.redo),
+                    ),
+                    IconButton(
+                      key: const Key('paste-image'),
+                      tooltip: Platform.isMacOS
+                          ? 'Paste image (⌘V)'
+                          : 'Paste image (Ctrl+V)',
+                      onPressed: _busy ? null : _paste,
+                      icon: const Icon(Icons.content_paste),
+                    ),
+                    IconButton(
+                      key: const Key('settings'),
+                      tooltip: 'Settings and downloads',
+                      onPressed: _openSettings,
+                      icon: const Icon(Icons.settings_outlined),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -1520,7 +1537,7 @@ class _HomePageState extends State<HomePage> {
           padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
           child: Row(
             children: [
-              const Text('Stack'),
+              Semantics(header: true, child: const Text('Stack')),
               const Spacer(),
               IconButton(
                 key: const Key('add-operation'),
@@ -1538,12 +1555,16 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         Expanded(
-          child: _lines.isEmpty
-              ? const Center(child: Text('Add an operation to start.'))
-              : ListView.builder(
-                  itemCount: _lines.length,
-                  itemBuilder: (context, index) => _lineTile(index),
-                ),
+          child: Semantics(
+            container: true,
+            label: 'Operation stack, ${_lines.length} operations',
+            child: _lines.isEmpty
+                ? const Center(child: Text('Add an operation to start.'))
+                : ListView.builder(
+                    itemCount: _lines.length,
+                    itemBuilder: (context, index) => _lineTile(index),
+                  ),
+          ),
         ),
         const Divider(height: 1),
         Tooltip(
@@ -1644,120 +1665,128 @@ class _HomePageState extends State<HomePage> {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final dim = enabled ? 1.0 : 0.45;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      child: Material(
-        color: selected ? scheme.secondaryContainer : scheme.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: BorderSide(
-            color: alert.isNotEmpty
-                ? scheme.error
-                : selected
-                ? scheme.primary
-                : scheme.outlineVariant,
-            width: selected || alert.isNotEmpty ? 1.5 : 1,
+    return Semantics(
+      container: true,
+      selected: selected,
+      label:
+          '${index + 1}. ${_name(fn)}, ${enabled ? 'on' : 'off'}'
+          '${alert.isEmpty ? '' : ', problem: $alert'}',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Material(
+          color: selected ? scheme.secondaryContainer : scheme.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(
+              color: alert.isNotEmpty
+                  ? scheme.error
+                  : selected
+                  ? scheme.primary
+                  : scheme.outlineVariant,
+              width: selected || alert.isNotEmpty ? 1.5 : 1,
+            ),
           ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => _mutate({'op': 'select', 'index': index}),
-          onLongPress: () => _edit(line),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(2, 1, 2, 1),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 28,
-                  height: 28,
-                  child: Checkbox(
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    value: enabled,
-                    onChanged: (value) => _mutate({
-                      'op': 'enable',
-                      'id': id,
-                      'enabled': value ?? false,
-                    }),
-                  ),
-                ),
-                Opacity(
-                  opacity: dim,
-                  child: CategoryBadge(category: _category(fn)),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Opacity(
-                    opacity: dim,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _name(fn),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.bodySmall?.copyWith(
-                            fontSize: 12.5,
-                            height: 1.15,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Row(
-                          children: [
-                            if (alert.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 3),
-                                child: Icon(
-                                  Icons.warning_amber_rounded,
-                                  size: 12,
-                                  color: scheme.error,
-                                ),
-                              ),
-                            Expanded(
-                              child: Text(
-                                alert.isEmpty ? _summary(line) : alert,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: text.bodySmall?.copyWith(
-                                  fontSize: 10.5,
-                                  height: 1.15,
-                                  color: alert.isEmpty
-                                      ? scheme.onSurfaceVariant
-                                      : scheme.error,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => _mutate({'op': 'select', 'index': index}),
+            onLongPress: () => _edit(line),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(2, 1, 2, 1),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: Checkbox(
+                      semanticLabel: 'Enable ${_name(fn)}',
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      value: enabled,
+                      onChanged: (value) => _mutate({
+                        'op': 'enable',
+                        'id': id,
+                        'enabled': value ?? false,
+                      }),
                     ),
                   ),
-                ),
-                _lineButton(
-                  'Move up',
-                  Icons.arrow_upward,
-                  index == 0
-                      ? null
-                      : () => _mutate({
-                          'op': 'move',
-                          'from': index,
-                          'to': index - 1,
-                        }),
-                ),
-                _lineButton(
-                  'Move down',
-                  Icons.arrow_downward,
-                  index == _lines.length - 1
-                      ? null
-                      : () => _mutate({
-                          'op': 'move',
-                          'from': index,
-                          'to': index + 1,
-                        }),
-                ),
-                _lineButton('Options', Icons.tune, () => _edit(line)),
-              ],
+                  Opacity(
+                    opacity: dim,
+                    child: CategoryBadge(category: _category(fn)),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Opacity(
+                      opacity: dim,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _name(fn),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.bodySmall?.copyWith(
+                              fontSize: 12.5,
+                              height: 1.15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              if (alert.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 3),
+                                  child: Icon(
+                                    Icons.warning_amber_rounded,
+                                    size: 12,
+                                    color: scheme.error,
+                                  ),
+                                ),
+                              Expanded(
+                                child: Text(
+                                  alert.isEmpty ? _summary(line) : alert,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: text.bodySmall?.copyWith(
+                                    fontSize: 10.5,
+                                    height: 1.15,
+                                    color: alert.isEmpty
+                                        ? scheme.onSurfaceVariant
+                                        : scheme.error,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  _lineButton(
+                    'Move up',
+                    Icons.arrow_upward,
+                    index == 0
+                        ? null
+                        : () => _mutate({
+                            'op': 'move',
+                            'from': index,
+                            'to': index - 1,
+                          }),
+                  ),
+                  _lineButton(
+                    'Move down',
+                    Icons.arrow_downward,
+                    index == _lines.length - 1
+                        ? null
+                        : () => _mutate({
+                            'op': 'move',
+                            'from': index,
+                            'to': index + 1,
+                          }),
+                  ),
+                  _lineButton('Options', Icons.tune, () => _edit(line)),
+                ],
+              ),
             ),
           ),
         ),
@@ -1819,9 +1848,17 @@ class _HomePageState extends State<HomePage> {
     final before = _previewIsInput && index != null && index < _lines.length
         ? 'before ${_name(_lines[index]['fn'] as String? ?? '')}'
         : null;
-    return Text(
-      [?_imageName(), _previewLabel!, ?before].join(' · '),
-      key: const Key('preview-title'),
+    final title = [?_imageName(), _previewLabel!, ?before].join(' · ');
+    // One line: a long name is cut with an ellipsis and the tooltip shows all of it.
+    return Tooltip(
+      message: title,
+      child: Text(
+        title,
+        key: const Key('preview-title'),
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+      ),
     );
   }
 
@@ -2559,6 +2596,26 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// Why the typed image path cannot be opened, or null when it can (or is empty).
+  String? _imagePathProblem(String path) {
+    if (path.isEmpty) {
+      return null;
+    }
+    try {
+      final type = FileSystemEntity.typeSync(path);
+      if (type == FileSystemEntityType.notFound) {
+        return 'File not found. Press Enter to open a path once it is right.';
+      }
+      if (type != FileSystemEntityType.file) {
+        return 'Not a file';
+      }
+      File(path).openSync().closeSync();
+    } on FileSystemException {
+      return 'Cannot read this file';
+    }
+    return null;
+  }
+
   Widget _previewPane() {
     final picking = _picking;
     if (picking != null) {
@@ -2609,8 +2666,11 @@ class _HomePageState extends State<HomePage> {
               label: 'Image path',
               value: _videoPath ?? _state['image'] as String?,
               onChanged: (value) => _openImagePath(value),
-              // Use the pane's width and wrap, so a long path is shown whole.
+              // Use the pane's width on one line. The tooltip shows the whole path.
               wide: true,
+              oneLine: true,
+              revision: _imageRevision,
+              check: _imagePathProblem,
             ),
           ),
           if (_preview == null)
@@ -2752,7 +2812,14 @@ class _HomePageState extends State<HomePage> {
                   return Stack(
                     fit: StackFit.expand,
                     children: [
-                      viewer,
+                      Semantics(
+                        container: true,
+                        image: true,
+                        label: _previewLabel == null
+                            ? 'Preview'
+                            : 'Preview: ${[?_imageName(), _previewLabel!].join(', ')}',
+                        child: viewer,
+                      ),
                       Positioned(
                         right: 8,
                         bottom: 8,
@@ -2920,8 +2987,20 @@ class _PathField extends StatefulWidget {
     this.onChanged,
     this.highlight = false,
     this.wide = false,
+    this.oneLine = false,
+    this.revision = 0,
+    this.check,
     super.key,
   });
+
+  /// Keep a wide field on one line, scrolling a long path instead of wrapping it.
+  final bool oneLine;
+
+  /// Changes when the document reopens its image: the field then shows `value` again.
+  final int revision;
+
+  /// What is wrong with the text, if anything. Shown under the field.
+  final String? Function(String text)? check;
 
   /// Take the full width and wrap a long path onto more lines instead of scrolling it.
   final bool wide;
@@ -2948,7 +3027,10 @@ class _PathFieldState extends State<_PathField> {
     // Follow the document when it names a different image (opened with the button, dropped,
     // or set by an agent). Rebuilds that leave the image alone must not overwrite typing.
     final next = widget.value;
-    if (next != oldWidget.value && next != null && next != _controller.text) {
+    final reopened = widget.revision != oldWidget.revision;
+    if ((next != oldWidget.value || reopened) &&
+        next != null &&
+        next != _controller.text) {
       _controller.text = next;
     }
   }
@@ -2963,45 +3045,59 @@ class _PathFieldState extends State<_PathField> {
   Widget build(BuildContext context) {
     return SizedBox(
       width: widget.wide ? double.infinity : 280,
-      child: TextField(
-        controller: _controller,
-        textAlign: TextAlign.start,
-        // A wide field wraps. Enter still finishes the path instead of adding a new line.
-        minLines: 1,
-        maxLines: widget.wide ? 4 : 1,
-        keyboardType: widget.wide ? TextInputType.multiline : null,
-        textInputAction: TextInputAction.done,
-        style: widget.wide ? const TextStyle(fontSize: 13) : null,
-        // Only what the user types is reported. A path filled in by a drop is not, so setting
-        // the text during a rebuild cannot trigger another update.
-        onChanged: (text) {
-          // A path never holds a line break. One pasted or typed is dropped.
-          if (text.contains('\n')) {
-            final flat = text.replaceAll('\n', '');
-            _controller.value = TextEditingValue(
-              text: flat,
-              selection: TextSelection.collapsed(offset: flat.length),
-            );
-            text = flat;
-          }
-          widget.onChanged?.call(text.trim());
-        },
-        decoration: InputDecoration(
-          labelText: widget.label,
-          isDense: true,
-          filled: widget.highlight,
-          fillColor: widget.highlight
-              ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.12)
-              : null,
-          enabledBorder: widget.highlight
-              ? OutlineInputBorder(
-                  borderSide: BorderSide(
-                    color: Theme.of(context).colorScheme.primary,
-                    width: 2,
-                  ),
-                )
-              : null,
+      child: ListenableBuilder(
+        listenable: _controller,
+        builder: (context, _) => Tooltip(
+          message: _controller.text.isEmpty ? widget.label : _controller.text,
+          waitDuration: const Duration(milliseconds: 600),
+          child: _field(context),
         ),
+      ),
+    );
+  }
+
+  Widget _field(BuildContext context) {
+    return TextField(
+      controller: _controller,
+      textAlign: TextAlign.start,
+      // A wide field wraps. Enter still finishes the path instead of adding a new line.
+      minLines: 1,
+      maxLines: widget.wide && !widget.oneLine ? 4 : 1,
+      keyboardType: widget.wide && !widget.oneLine
+          ? TextInputType.multiline
+          : null,
+      textInputAction: TextInputAction.done,
+      style: widget.wide ? const TextStyle(fontSize: 13) : null,
+      // Only what the user types is reported. A path filled in by a drop is not, so setting
+      // the text during a rebuild cannot trigger another update.
+      onChanged: (text) {
+        // A path never holds a line break. One pasted or typed is dropped.
+        if (text.contains('\n')) {
+          final flat = text.replaceAll('\n', '');
+          _controller.value = TextEditingValue(
+            text: flat,
+            selection: TextSelection.collapsed(offset: flat.length),
+          );
+          text = flat;
+        }
+        widget.onChanged?.call(text.trim());
+      },
+      decoration: InputDecoration(
+        labelText: widget.label,
+        isDense: true,
+        errorText: widget.check?.call(_controller.text.trim()),
+        filled: widget.highlight,
+        fillColor: widget.highlight
+            ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.12)
+            : null,
+        enabledBorder: widget.highlight
+            ? OutlineInputBorder(
+                borderSide: BorderSide(
+                  color: Theme.of(context).colorScheme.primary,
+                  width: 2,
+                ),
+              )
+            : null,
       ),
     );
   }
