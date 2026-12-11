@@ -16,6 +16,7 @@ use image::{GrayImage, RgbImage, imageops::FilterType};
 use ort::session::Session;
 use ort::session::builder::AutoDevicePolicy;
 use ort::value::TensorRef;
+use serde_json::{Value, json};
 
 use crate::components::{self, Id};
 use crate::error::{EngineError, ErrorCode, Result};
@@ -27,6 +28,13 @@ const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const STD: [f32; 3] = [0.229, 0.224, 0.225];
 /// Pick the full model by default from this much memory.
 const FULL_MODEL_MEMORY: u64 = 15 * 1024 * 1024 * 1024;
+/// Shown while Core ML compiles the model. The compile is not cached (see `load`), so it
+/// is not "first run only": it repeats whenever the model is loaded again.
+const COREML_NOTE: &str =
+    "Core ML compiles the model each time it loads, which can take several minutes";
+/// After this long in the Core ML compile the line also says how to switch Core ML off.
+const COREML_LONG: u64 = 180;
+const COREML_LONG_NOTE: &str = "Taking unusually long: turn off \"Use the Neural Engine (Core ML)\" in Settings to use the CPU instead";
 const IDLE: Duration = Duration::from_secs(60);
 
 /// The runtime and at least one model are installed.
@@ -96,6 +104,81 @@ fn environment() -> Result<&'static ort::environment::Environment> {
     ENV.get().ok_or_else(|| failed("did not start"))
 }
 
+/// What the model is doing now, for the progress line. Read without any session lock, so
+/// the window can ask while a load or a run holds the model.
+struct Working {
+    stage: Stage,
+    coreml: bool,
+    model_bytes: u64,
+    began: Instant,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stage {
+    Runtime,
+    Reading,
+    Compiling,
+    Running,
+}
+
+static WORKING: Mutex<Option<Working>> = Mutex::new(None);
+
+fn working() -> std::sync::MutexGuard<'static, Option<Working>> {
+    WORKING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Clears the progress line when the model work ends, even on an error.
+struct Done;
+
+impl Drop for Done {
+    fn drop(&mut self) {
+        *working() = None;
+    }
+}
+
+fn set_stage(stage: Stage) {
+    if let Some(now) = working().as_mut() {
+        now.stage = stage;
+    }
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{} MB", (bytes + 500_000) / 1_000_000)
+}
+
+/// What the AI model is doing right now, or `None` when it is idle. `elapsed_secs` counts
+/// from the start of the model work (runtime, load and run together).
+#[must_use]
+pub fn status() -> Option<Value> {
+    let guard = working();
+    let now = guard.as_ref()?;
+    let size = megabytes(now.model_bytes);
+    let (id, text) = match now.stage {
+        Stage::Runtime => ("runtime", "Loading ONNX Runtime".to_owned()),
+        Stage::Reading => ("reading", format!("Reading the model ({size})")),
+        Stage::Compiling => {
+            let long = if now.began.elapsed().as_secs() >= COREML_LONG {
+                format!(". {COREML_LONG_NOTE}")
+            } else {
+                String::new()
+            };
+            (
+                "compiling",
+                format!("Compiling the model for Core ML ({size}). {COREML_NOTE}{long}"),
+            )
+        }
+        Stage::Running => ("running", "Running the model".to_owned()),
+    };
+    Some(json!({
+        "stage": id,
+        "text": text,
+        "coreml": now.coreml,
+        "elapsed_secs": now.began.elapsed().as_secs(),
+    }))
+}
+
 struct Loaded {
     model: PathBuf,
     coreml: bool,
@@ -125,10 +208,14 @@ fn start_reaper() {
     });
 }
 
-fn load(model: &Path, coreml: bool) -> Result<Session> {
-    let env = environment()?;
-    // Core ML can be much faster on Apple silicon but compiles the model on first use;
-    // the CPU path is the one that always works.
+fn load(
+    env: &'static ort::environment::Environment,
+    model: &Path,
+    coreml: bool,
+) -> Result<Session> {
+    // Core ML can be much faster on Apple silicon but compiles the model while it loads.
+    // The auto device policy gives no way to set the Core ML cache folder, so the compile
+    // is not cached and repeats on every load. The CPU path is the one that always works.
     let policy = if coreml {
         AutoDevicePolicy::MaxEfficiency
     } else {
@@ -172,16 +259,36 @@ pub fn subject_mask(image: &Image, model: &Path) -> Result<Mask> {
     let reuse = guard
         .as_ref()
         .is_some_and(|l| l.model == model && l.coreml == coreml);
+    *working() = Some(Working {
+        stage: if reuse {
+            Stage::Running
+        } else {
+            Stage::Runtime
+        },
+        coreml,
+        model_bytes: std::fs::metadata(model).map_or(0, |meta| meta.len()),
+        began: Instant::now(),
+    });
+    let _done = Done;
     if !reuse {
         // Free the old model before loading the next one; two at once may not fit.
         *guard = None;
+        let env = environment()?;
+        // The load is one call into the runtime, so the stage is the one it spends its
+        // time in: Core ML compiles the model while it loads.
+        set_stage(if coreml {
+            Stage::Compiling
+        } else {
+            Stage::Reading
+        });
         *guard = Some(Loaded {
             model: model.to_path_buf(),
             coreml,
-            session: load(model, coreml)?,
+            session: load(env, model, coreml)?,
             used: Instant::now(),
         });
         start_reaper();
+        set_stage(Stage::Running);
     }
     let loaded = guard.as_mut().ok_or_else(|| failed("no model loaded"))?;
     loaded.used = Instant::now();
@@ -215,6 +322,10 @@ pub fn subject_mask(image: &Image, model: &Path) -> Result<Mask> {
 fn sigmoid_byte(logit: f32) -> u8 {
     (255.0 / (1.0 + (-logit).exp())).round().clamp(0.0, 255.0) as u8
 }
+
+#[cfg(test)]
+#[path = "ml_status_tests.rs"]
+mod status_tests;
 
 #[cfg(test)]
 mod tests {

@@ -55,6 +55,7 @@ const READ_ONLY_OPS: &[&str] = &[
     "batch",
     "batch_progress",
     "batch_cancel",
+    "model_status",
     "preview_cancel",
     "inspect_image",
     "list_images",
@@ -166,6 +167,7 @@ pub fn call(request: &str) -> String {
         ("component_remove", Some(value)) => return wrap(component_remove(value)),
         ("components_settings", Some(value)) => return wrap(components_settings(value)),
         ("batch_progress", _) => return batch_progress(),
+        ("model_status", _) => return model_status(),
         ("batch_cancel", _) => return batch_cancel(),
         ("batch", Some(value)) => return call_batch(value),
         ("preview", Some(value)) => return call_preview(value),
@@ -637,6 +639,12 @@ fn batch_progress() -> String {
     .to_string()
 }
 
+/// What the AI model is doing (`model` is null when it is idle). Reads no session lock,
+/// so it answers while a load or a run is in progress.
+fn model_status() -> String {
+    json!({ "ok": true, "model": bedabelizer_core::model_status() }).to_string()
+}
+
 fn batch_cancel() -> String {
     BATCH
         .lock()
@@ -989,7 +997,7 @@ fn dispatch(session: &mut Session, op: &str, value: &Value) -> Result<Value, Eng
         }
         "control_status" => Ok(json!({ "control": control_status() })),
         "batch" => run_batch_op(batch_request(session, value)?),
-        "batch_progress" | "batch_cancel" => Ok(json!({})),
+        "batch_progress" | "batch_cancel" | "model_status" => Ok(json!({})),
         #[cfg(test)]
         "panic_for_test" => panic!("forced panic"),
         _ => Err(EngineError::new(
