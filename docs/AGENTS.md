@@ -42,6 +42,13 @@ bedabelizer app undo
 bedabelizer app call '{"op":"state"}'        # any raw request
 ```
 
+Where `add` puts the new line (the same for the window's `[+]`, the CLI and the MCP
+`stack_add`): directly below the selected line, or at the end when nothing is selected. The
+new line becomes the selection, so repeated adds stack downward in order. `--after <id>`,
+`--after start` and `--after end` override this; `stack_add` takes the same values in `after`.
+With line 1 selected, a plain add lands as line 2, not at the end. Use `--after end` for a
+Save line when the selection may be anywhere.
+
 Parameter values are read as JSON when they parse (`rect=[0,0,100,100]`) and as text
 otherwise. An app error exits with 1, and a missing app exits with 4 and says how to turn
 control on.
