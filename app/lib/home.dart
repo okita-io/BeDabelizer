@@ -1773,50 +1773,78 @@ class _HomePageState extends State<HomePage> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Opacity(
-                      opacity: dim,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            _name(fn),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: text.bodySmall?.copyWith(
-                              fontSize: 12.5,
-                              height: 1.15,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Row(
-                            children: [
-                              if (alert.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 3),
-                                  child: Icon(
-                                    Icons.warning_amber_rounded,
-                                    size: 12,
-                                    color: scheme.error,
-                                  ),
-                                ),
-                              Expanded(
-                                child: Text(
-                                  alert.isEmpty ? _summary(line) : alert,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: text.bodySmall?.copyWith(
-                                    fontSize: 10.5,
-                                    height: 1.15,
-                                    color: alert.isEmpty
-                                        ? scheme.onSurfaceVariant
-                                        : scheme.error,
-                                  ),
-                                ),
+                    child: Listener(
+                      // A second click on the name soon after the first opens the
+                      // options. Watched on the raw pointer, so a single click still
+                      // selects at once (an onDoubleTap would hold every click back
+                      // until the double-click time runs out). The row's buttons and
+                      // checkbox are outside it.
+                      onPointerDown: (event) {
+                        final last = _lastRowDown;
+                        _lastRowDown = (id, event.timeStamp);
+                        if (last != null &&
+                            last.$1 == id &&
+                            event.timeStamp - last.$2 <=
+                                const Duration(milliseconds: 300)) {
+                          _lastRowDown = null;
+                          unawaited(_edit(line));
+                        }
+                      },
+                      child: Opacity(
+                        opacity: dim,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _name(fn),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.bodySmall?.copyWith(
+                                fontSize: 12.5,
+                                height: 1.15,
+                                fontWeight: FontWeight.w600,
                               ),
-                            ],
-                          ),
-                        ],
+                            ),
+                            Row(
+                              children: [
+                                if (alert.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 3),
+                                    child: Icon(
+                                      Icons.warning_amber_rounded,
+                                      size: 12,
+                                      color: scheme.error,
+                                    ),
+                                  ),
+                                Expanded(
+                                  // The row cuts a long summary short; hovering shows it whole.
+                                  child: Tooltip(
+                                    key: Key('summary-tip-$id'),
+                                    message: alert.isEmpty
+                                        ? _summary(line)
+                                        : alert,
+                                    waitDuration: const Duration(
+                                      milliseconds: 400,
+                                    ),
+                                    child: Text(
+                                      alert.isEmpty ? _summary(line) : alert,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: text.bodySmall?.copyWith(
+                                        fontSize: 10.5,
+                                        height: 1.15,
+                                        color: alert.isEmpty
+                                            ? scheme.onSurfaceVariant
+                                            : scheme.error,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -1842,7 +1870,11 @@ class _HomePageState extends State<HomePage> {
                             'to': index + 1,
                           }),
                   ),
-                  _lineButton('Options', Icons.tune, () => _edit(line)),
+                  _lineButton(
+                    'Options',
+                    Icons.edit_outlined,
+                    () => _edit(line),
+                  ),
                 ],
               ),
             ),
@@ -1852,19 +1884,22 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// The last pointer down on a stack row and when, to spot a double-click.
+  (String, Duration)? _lastRowDown;
+
   /// A small icon button for a stack line.
   Widget _lineButton(String tooltip, IconData icon, VoidCallback? onPressed) {
     return IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
-      icon: Icon(icon, size: 16),
-      iconSize: 16,
+      icon: Icon(icon, size: 18),
+      iconSize: 18,
       padding: EdgeInsets.zero,
-      visualDensity: VisualDensity.compact,
-      constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+      // Standard density: compact would take 8 points off the 30-point hit area.
+      constraints: const BoxConstraints.tightFor(width: 30, height: 30),
       style: IconButton.styleFrom(
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        minimumSize: const Size(26, 26),
+        minimumSize: const Size(30, 30),
         padding: EdgeInsets.zero,
       ),
     );
@@ -1873,13 +1908,36 @@ class _HomePageState extends State<HomePage> {
   /// The group an operation belongs to, from the catalog.
   String? _category(String id) => _spec(id)?['category'] as String?;
 
+  /// A short, plain description of a line's settings for its row: each setting by its
+  /// label, not its id, and where an input comes from by line. Ids stay for agents.
   String _summary(Map<String, dynamic> line) {
+    final specParams = {
+      for (final param in _maps(_spec(line['fn'] as String? ?? '')?['params']))
+        param['key']: param,
+    };
+    String words(Object? text) => '$text'.replaceAll('_', ' ');
+    // "Box" reads as "box" mid-sentence; "JPEG quality" keeps its capitals.
+    String lower(String text) =>
+        text.length > 1 && text[1] == text[1].toLowerCase()
+        ? text[0].toLowerCase() + text.substring(1)
+        : text;
+    String shown(Object? key, Object? value) {
+      final param = specParams[key];
+      if (value is bool) {
+        return value ? 'on' : 'off';
+      }
+      return param?['kind'] == 'enum' ? words(value) : '$value';
+    }
+
     final params = line['params'];
     final settings = params is Map && params.isNotEmpty
         ? params.entries
-              .map((entry) => '${entry.key} ${entry.value}')
+              .map((entry) {
+                final label = specParams[entry.key]?['label'] ?? entry.key;
+                return '${lower(words(label))} ${shown(entry.key, entry.value)}';
+              })
               .join(', ')
-        : line['fn'] as String? ?? '';
+        : 'no settings';
     // Say where an input comes from, so a value from another line is never a surprise.
     final fed = line['fed_by'];
     if (fed is! Map || fed.isEmpty) {
@@ -1887,7 +1945,11 @@ class _HomePageState extends State<HomePage> {
     }
     final sources = [
       for (final entry in fed.entries)
-        '${entry.key} from ${_name(_lines.firstWhere((l) => l['id'] == entry.value, orElse: () => const {})['fn'] as String? ?? '?')}',
+        if (_lines.indexWhere((l) => l['id'] == entry.value) case final index)
+          index < 0
+              ? 'uses the ${words(entry.key)} from a missing line'
+              : 'uses the ${words(entry.key)} from '
+                    '${_name(_lines[index]['fn'] as String? ?? '')} (line ${index + 1})',
     ];
     return '${sources.join(', ')} · $settings';
   }
@@ -3343,11 +3405,17 @@ class _CatalogDialogState extends State<_CatalogDialog> {
                     message: group,
                     child: ChoiceChip(
                       key: Key('group-$group'),
-                      label: Icon(
+                      // Icon and name, so the colors in the stack read as groups.
+                      avatar: Icon(
                         categoryStyle(group).icon,
                         size: 16,
                         color: categoryStyle(group).color,
                       ),
+                      label: Text(
+                        categoryStyle(group).label,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      showCheckmark: false,
                       visualDensity: VisualDensity.compact,
                       selected: _group == group,
                       onSelected: (on) =>
@@ -3371,7 +3439,7 @@ class _CatalogDialogState extends State<_CatalogDialog> {
                         style: const TextStyle(fontSize: 13),
                       ),
                       subtitle: Text(
-                        '${spec['category']} · ${spec['id']}',
+                        '${spec['category']}',
                         style: const TextStyle(fontSize: 11),
                       ),
                       // Operations whose heavy step can run on the GPU (Settings).
