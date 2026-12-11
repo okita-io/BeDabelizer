@@ -9,6 +9,25 @@ use bedabelizer_core::{
 };
 use clap::{Parser, Subcommand, ValueEnum};
 
+/// `println!` that exits quietly when stdout is closed (`| head`) instead of panicking.
+macro_rules! out {
+    ($($arg:tt)*) => {
+        $crate::print_line(&format!($($arg)*))
+    };
+}
+
+fn print_line(line: &str) {
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    if let Err(err) = writeln!(stdout, "{line}").and_then(|()| stdout.flush()) {
+        if err.kind() == std::io::ErrorKind::BrokenPipe {
+            std::process::exit(0);
+        }
+        eprintln!("failed writing to stdout: {err}");
+        std::process::exit(1);
+    }
+}
+
 #[derive(Parser)]
 #[command(name = "bedabelizer", version, about = "Batch image editor")]
 struct Cli {
@@ -211,7 +230,7 @@ fn execute() -> bedabelizer_core::Result<ExitCode> {
                 ReportFormat::Text => result.to_text(),
                 ReportFormat::Json => result.to_json()?,
             };
-            println!("{body}");
+            out!("{body}");
             if let Some(path) = report {
                 std::fs::write(&path, body).map_err(|err| {
                     EngineError::new(ErrorCode::Io, format!("{}: {err}", path.display()))
@@ -233,11 +252,11 @@ fn execute() -> bedabelizer_core::Result<ExitCode> {
                 &bedabelizer_core::registry::Backends::available(),
             );
             if alerts.is_empty() {
-                println!("no alerts");
+                out!("no alerts");
                 Ok(ExitCode::SUCCESS)
             } else {
                 for alert in &alerts {
-                    println!("{}: {} {}", alert.line_id, alert.code, alert.message);
+                    out!("{}: {} {}", alert.line_id, alert.code, alert.message);
                 }
                 Ok(ExitCode::from(2))
             }
@@ -247,9 +266,9 @@ fn execute() -> bedabelizer_core::Result<ExitCode> {
             components_command(action.unwrap_or(ComponentAction::List))
         }
         Command::Ops => {
-            println!("bedabelizer {}", version());
+            out!("bedabelizer {}", version());
             for spec in builtin_registry().list(bedabelizer_core::registry::Backends::available()) {
-                println!("{}\t{}", spec.id, spec.name);
+                out!("{}\t{}", spec.id, spec.name);
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -329,7 +348,7 @@ fn parse_pairs(
 fn print_stack(state: &serde_json::Value) {
     let lines = state["lines"].as_array().cloned().unwrap_or_default();
     if lines.is_empty() {
-        println!("(empty stack)");
+        out!("(empty stack)");
     }
     let selected = state["selection"].as_u64();
     for (index, line) in lines.iter().enumerate() {
@@ -343,7 +362,7 @@ fn print_stack(state: &serde_json::Value) {
         } else {
             ""
         };
-        println!(
+        out!(
             "{mark} {index} {} {}{off} {}",
             line["id"].as_str().unwrap_or("?"),
             line["fn"].as_str().unwrap_or("?"),
@@ -352,7 +371,7 @@ fn print_stack(state: &serde_json::Value) {
         );
     }
     for alert in state["alerts"].as_array().cloned().unwrap_or_default() {
-        println!(
+        out!(
             "! {} {} {}",
             alert["line_id"].as_str().unwrap_or("?"),
             alert["code"].as_str().unwrap_or("?"),
@@ -391,19 +410,19 @@ fn app_command(socket: Option<PathBuf>, action: AppAction) -> bedabelizer_core::
     match action {
         AppAction::Status => {
             let info = ask(&socket, &json!({"op": "info"}))?;
-            println!(
+            out!(
                 "BeDabelizer {} (pid {}) at {}",
                 info["version"].as_str().unwrap_or("?"),
                 info["pid"],
                 socket.display()
             );
-            println!("image: {}", info["state"]["image"]);
+            out!("image: {}", info["state"]["image"]);
         }
         AppAction::Call { request } => {
             let value: serde_json::Value = serde_json::from_str(&request)
                 .map_err(|err| EngineError::new(ErrorCode::Usage, format!("not JSON: {err}")))?;
             let reply = bedabelizer_core::control::request(&socket, &value.to_string(), None)?;
-            println!("{reply}");
+            out!("{reply}");
         }
         AppAction::Stack => print_stack(&ask(&socket, &json!({"op": "state"}))?["state"]),
         AppAction::Add {
@@ -416,7 +435,7 @@ fn app_command(socket: Option<PathBuf>, action: AppAction) -> bedabelizer_core::
                 request["after"] = json!(after);
             }
             let reply = ask(&socket, &request)?;
-            println!("added {}", reply["id"].as_str().unwrap_or("?"));
+            out!("added {}", reply["id"].as_str().unwrap_or("?"));
         }
         AppAction::Set { id, values } => {
             ask(
@@ -447,7 +466,7 @@ fn app_command(socket: Option<PathBuf>, action: AppAction) -> bedabelizer_core::
             std::fs::write(&out, decode_base64(png)).map_err(|err| {
                 EngineError::new(ErrorCode::Io, format!("{}: {err}", out.display()))
             })?;
-            println!("wrote {}", out.display());
+            out!("wrote {}", out.display());
         }
         AppAction::Run {
             input,
@@ -459,7 +478,7 @@ fn app_command(socket: Option<PathBuf>, action: AppAction) -> bedabelizer_core::
                 &socket,
                 &json!({"op": "batch", "input": input, "output": out, "recursive": recursive, "dry_run": dry_run}),
             )?;
-            println!("{}", reply["report"].as_str().unwrap_or(""));
+            out!("{}", reply["report"].as_str().unwrap_or(""));
             if reply["result"]["failed"].as_u64().unwrap_or(0) > 0 {
                 return Ok(ExitCode::from(1));
             }
@@ -492,7 +511,7 @@ fn components_command(action: ComponentAction) -> bedabelizer_core::Result<ExitC
     match action {
         ComponentAction::List => {
             let status = components::status_json(&|_| None);
-            println!("folder\t{}", status["folder"].as_str().unwrap_or(""));
+            out!("folder\t{}", status["folder"].as_str().unwrap_or(""));
             for entry in status["components"].as_array().into_iter().flatten() {
                 let state = if entry["installed"] == true {
                     "installed".to_owned()
@@ -504,7 +523,7 @@ fn components_command(action: ComponentAction) -> bedabelizer_core::Result<ExitC
                         entry["download_bytes"].as_u64().unwrap_or(0) / 1_000_000
                     )
                 };
-                println!(
+                out!(
                     "{}\t{}\t{}\t{}",
                     entry["id"].as_str().unwrap_or(""),
                     entry["name"].as_str().unwrap_or(""),
@@ -525,7 +544,7 @@ fn components_command(action: ComponentAction) -> bedabelizer_core::Result<ExitC
                     .flatten()
                     .find(|entry| entry["id"] == id.as_str());
                 if let Some(entry) = entry {
-                    println!("{}\n", entry["license_text"].as_str().unwrap_or(""));
+                    out!("{}\n", entry["license_text"].as_str().unwrap_or(""));
                 }
                 eprintln!("Run again with --accept-license to accept this license and download.");
                 return Ok(ExitCode::from(2));
@@ -557,7 +576,7 @@ fn components_command(action: ComponentAction) -> bedabelizer_core::Result<ExitC
                 .store(false, std::sync::atomic::Ordering::SeqCst);
             let _ = watcher.join();
             result?;
-            println!("installed {}", id.as_str());
+            out!("installed {}", id.as_str());
             Ok(ExitCode::SUCCESS)
         }
         ComponentAction::Remove { id } => {

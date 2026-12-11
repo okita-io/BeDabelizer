@@ -162,7 +162,12 @@ impl Report {
         if self.dry_run {
             lines.push("dry run".to_owned());
         }
-        lines.push(format!("written: {}", self.written()));
+        let verb = if self.dry_run {
+            "would write"
+        } else {
+            "written"
+        };
+        lines.push(format!("{verb}: {}", self.written()));
         lines.push(format!("skipped: {}", self.skipped()));
         lines.push(format!("failed: {}", self.failed()));
         if self.cancelled {
@@ -178,9 +183,13 @@ impl Report {
                 .collect::<Vec<_>>()
                 .join(", ");
             let detail = file.message.unwrap_or_default();
+            let status = if self.dry_run && file.status == FileStatus::Written {
+                "Would write".to_owned()
+            } else {
+                format!("{:?}", file.status)
+            };
             lines.push(format!(
-                "{:?} {} {outputs} {detail}",
-                file.status,
+                "{status} {} {outputs} {detail}",
                 file.source.display()
             ));
         }
