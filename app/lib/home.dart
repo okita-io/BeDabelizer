@@ -2885,7 +2885,7 @@ class _HomePageState extends State<HomePage> {
     final picking = _picking;
     if (picking != null) {
       return ColoredBox(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
         child: Column(
           children: [
             Padding(
@@ -2922,7 +2922,8 @@ class _HomePageState extends State<HomePage> {
       );
     }
     return ColoredBox(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      // One step up the same ramp as the stack pane (surface), not the far end of it.
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
       child: Column(
         children: [
           Padding(
