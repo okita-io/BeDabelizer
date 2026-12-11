@@ -421,7 +421,7 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  /// Where the color this line gets from above comes from, like "Color preset (line 2)", or
+  /// Where the color this line gets from above comes from, like "line 2 (Color preset)", or
   /// null when no line above sets one for it.
   String? _setColorSource(Map<String, dynamic> line) {
     final fed = line['fed_by'];
@@ -433,7 +433,7 @@ class _HomePageState extends State<HomePage> {
     if (index < 0) {
       return null;
     }
-    return '${_name(_lines[index]['fn'] as String? ?? '')} (line ${index + 1})';
+    return 'line ${index + 1} (${_name(_lines[index]['fn'] as String? ?? '')})';
   }
 
   /// Hide the options dialog and let the user click a color in the picture. The picture
@@ -3519,16 +3519,7 @@ class _OptionsDialogState extends State<_OptionsDialog> {
     // instead of nothing, which would read "null" and then fail to apply.
     for (final param in _params) {
       final key = param['key'] as String;
-      if (_values[key] == null) {
-        final kind = param['kind'];
-        _values[key] =
-            param['default'] ??
-            (kind == 'rect'
-                ? [0.0, 0.0, 0.0, 0.0]
-                : (kind == 'point' || kind == 'size' || kind == 'range')
-                ? [0.0, 0.0]
-                : null);
-      }
+      _values[key] ??= _defaultOf(param);
     }
     HardwareKeyboard.instance.addHandler(_enterApplies);
   }
@@ -3565,7 +3556,63 @@ class _OptionsDialogState extends State<_OptionsDialog> {
     return true;
   }
 
-  List<Map<String, dynamic>> get _params => _maps(widget.spec['params']);
+  /// The settings in the order the dialog shows them. Four sides read top, right,
+  /// bottom, left (the CSS order) whatever order the engine lists them in.
+  List<Map<String, dynamic>> get _params {
+    final params = _maps(widget.spec['params']);
+    const sides = ['top', 'right', 'bottom', 'left'];
+    final slots = [
+      for (var i = 0; i < params.length; i++)
+        if (sides.contains(params[i]['key'])) i,
+    ];
+    if (slots.length != sides.length) {
+      return params;
+    }
+    final bySide = {for (final i in slots) params[i]['key']: params[i]};
+    final ordered = [...params];
+    for (var n = 0; n < slots.length; n++) {
+      ordered[slots[n]] = bySide[sides[n]]!;
+    }
+    return ordered;
+  }
+
+  /// The engine's default for [param], or zeros for a shape with none.
+  static Object? _defaultOf(Map<String, dynamic> param) {
+    final kind = param['kind'];
+    return param['default'] ??
+        (kind == 'rect'
+            ? [0.0, 0.0, 0.0, 0.0]
+            : (kind == 'point' || kind == 'size' || kind == 'range')
+            ? [0.0, 0.0]
+            : null);
+  }
+
+  /// Bumped by Reset so the fields are built again from the default values.
+  int _generation = 0;
+
+  void _resetToDefaults() {
+    setState(() {
+      for (final param in _params) {
+        _values[param['key'] as String] = _defaultOf(param);
+      }
+      _error = null;
+      _generation++;
+    });
+  }
+
+  /// The unit after a number: px for pixels, % and ° for percent and angles.
+  static String? _unit(Map<String, dynamic> param) {
+    final kind = param['kind'];
+    if (param['pixels'] == true &&
+        (kind == 'int' || kind == 'float' || kind == 'size')) {
+      return 'px';
+    }
+    return switch (kind) {
+      'percent' => '%',
+      'angle' => '°',
+      _ => null,
+    };
+  }
 
   /// A color line above stands in for the setting [key] until the user takes the color back.
   bool _setColorApplies(String key) =>
@@ -3644,6 +3691,7 @@ class _OptionsDialogState extends State<_OptionsDialog> {
         width: 420,
         child: SingleChildScrollView(
           child: Column(
+            key: ValueKey('options-$_generation'),
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (final param in _params) _editor(param),
@@ -3662,6 +3710,11 @@ class _OptionsDialogState extends State<_OptionsDialog> {
         ),
       ),
       actions: [
+        TextButton(
+          key: const Key('options-reset'),
+          onPressed: _resetToDefaults,
+          child: const Text('Reset to defaults'),
+        ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Cancel'),
@@ -3791,6 +3844,7 @@ class _OptionsDialogState extends State<_OptionsDialog> {
                         initialValue: '${numbers.length > i ? numbers[i] : 0}',
                         decoration: InputDecoration(
                           labelText: ['x', 'y', 'w', 'h'][i],
+                          suffixText: param['pixels'] == true ? 'px' : null,
                         ),
                         onChanged: (text) {
                           // Start from what the other fields hold now, not what they held
@@ -3816,7 +3870,7 @@ class _OptionsDialogState extends State<_OptionsDialog> {
     }
     return TextFormField(
       initialValue: '$value',
-      decoration: InputDecoration(labelText: label),
+      decoration: InputDecoration(labelText: label, suffixText: _unit(param)),
       onChanged: (text) => _values[key] = text,
     );
   }
