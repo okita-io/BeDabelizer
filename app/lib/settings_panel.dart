@@ -21,6 +21,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
   Map<String, dynamic>? _status;
   String? _error;
   Timer? _poll;
+  final ScrollController _scroll = ScrollController();
 
   @override
   void initState() {
@@ -31,6 +32,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
   @override
   void dispose() {
     _poll?.cancel();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -275,11 +277,29 @@ class _SettingsDialogState extends State<SettingsDialog> {
           runSpacing: 6,
           children: [
             for (final op in operations)
-              Chip(
+              // A plain tag, not a chip: there is nothing to click.
+              Container(
                 key: Key('gpu-op-${op['id']}'),
-                avatar: const Icon(Icons.memory, size: 16),
-                label: Text(op['name'] as String? ?? '${op['id']}'),
-                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.memory,
+                      size: 14,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      op['name'] as String? ?? '${op['id']}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
           ],
         ),
@@ -293,7 +313,18 @@ class _SettingsDialogState extends State<SettingsDialog> {
     final theme = Theme.of(context);
     final memory = (status?['memory_bytes'] as num?)?.toDouble();
     return AlertDialog(
-      title: const Text('Settings'),
+      // A close button in the corner, as well as Done, Escape and a click outside.
+      title: Row(
+        children: [
+          const Expanded(child: Text('Settings')),
+          IconButton(
+            key: const Key('settings-close'),
+            tooltip: 'Close (Esc)',
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.close),
+          ),
+        ],
+      ),
       content: SizedBox(
         width: 680,
         child: status == null
@@ -302,76 +333,86 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     ? const CircularProgressIndicator()
                     : Text(_error!),
               )
-            : SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (status['gpu'] is Map) ...[
-                      _gpuSection(status['gpu'] as Map<String, dynamic>),
+            // The scrollbar is always drawn, so a dialog taller than the window shows
+            // that there is more below.
+            : Scrollbar(
+                key: const Key('settings-scrollbar'),
+                controller: _scroll,
+                thumbVisibility: true,
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  padding: const EdgeInsets.only(right: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (status['gpu'] is Map) ...[
+                        _gpuSection(status['gpu'] as Map<String, dynamic>),
+                        const Divider(height: 24),
+                      ],
+                      Text(
+                        'Optional components',
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Nothing is downloaded until you accept its license. Files are checked against a fixed checksum and kept in ${status['folder']}.',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      if (_error != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            _error!,
+                            key: const Key('settings-error'),
+                            style: TextStyle(color: theme.colorScheme.error),
+                          ),
+                        ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Background removal',
+                        style: theme.textTheme.titleSmall,
+                      ),
+                      Text(
+                        'Adds Select subject (AI) and Remove background (AI) to the Selection group. They run on this computer and need ONNX Runtime and at least one model.'
+                        '${memory == null ? '' : ' This computer has ${(memory / (1 << 30)).round()} GB of memory; Auto uses BiRefNet from 16 GB and BiRefNet Lite below that.'}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      for (final component in _list(
+                        status['components'],
+                      ).where((component) => component['group'] != 'Video'))
+                        _component(component),
+                      if (status['coreml_supported'] == true)
+                        SwitchListTile(
+                          key: const Key('coreml'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Use the Neural Engine (Core ML)'),
+                          subtitle: const Text(
+                            'Can be much faster on Apple silicon. The first run compiles the model, which takes a while. Off runs on the CPU, which always works.',
+                          ),
+                          value: status['coreml'] == true,
+                          onChanged: (on) async => _apply(
+                            await widget.engine.call({
+                              'op': 'components_settings',
+                              'coreml': on,
+                            }),
+                          ),
+                        ),
                       const Divider(height: 24),
+                      Text('Other tools', style: theme.textTheme.titleSmall),
+                      const SizedBox(height: 4),
+                      Text(
+                        'ffmpeg is required to read a video file. ImageMagick and OpenCV are not installed from here.',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      for (final component in _list(
+                        status['components'],
+                      ).where((component) => component['group'] == 'Video'))
+                        _component(component),
+                      for (final tool in _list(status['planned']))
+                        _planned(tool),
                     ],
-                    Text(
-                      'Optional components',
-                      style: theme.textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Nothing is downloaded until you accept its license. Files are checked against a fixed checksum and kept in ${status['folder']}.',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(
-                          _error!,
-                          key: const Key('settings-error'),
-                          style: TextStyle(color: theme.colorScheme.error),
-                        ),
-                      ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Background removal',
-                      style: theme.textTheme.titleSmall,
-                    ),
-                    Text(
-                      'Adds Select subject (AI) and Remove background (AI) to the Selection group. They run on this computer and need ONNX Runtime and at least one model.'
-                      '${memory == null ? '' : ' This computer has ${(memory / (1 << 30)).round()} GB of memory; Auto uses BiRefNet from 16 GB and BiRefNet Lite below that.'}',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    for (final component in _list(
-                      status['components'],
-                    ).where((component) => component['group'] != 'Video'))
-                      _component(component),
-                    if (status['coreml_supported'] == true)
-                      SwitchListTile(
-                        key: const Key('coreml'),
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Use the Neural Engine (Core ML)'),
-                        subtitle: const Text(
-                          'Can be much faster on Apple silicon. The first run compiles the model, which takes a while. Off runs on the CPU, which always works.',
-                        ),
-                        value: status['coreml'] == true,
-                        onChanged: (on) async => _apply(
-                          await widget.engine.call({
-                            'op': 'components_settings',
-                            'coreml': on,
-                          }),
-                        ),
-                      ),
-                    const Divider(height: 24),
-                    Text('Other tools', style: theme.textTheme.titleSmall),
-                    const SizedBox(height: 4),
-                    Text(
-                      'ffmpeg is required to read a video file. ImageMagick and OpenCV are not installed from here.',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    for (final component in _list(
-                      status['components'],
-                    ).where((component) => component['group'] == 'Video'))
-                      _component(component),
-                    for (final tool in _list(status['planned'])) _planned(tool),
-                  ],
+                  ),
                 ),
               ),
       ),

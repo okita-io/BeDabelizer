@@ -444,7 +444,7 @@ void main() {
       await tester.tap(find.text('Apply'));
       await _until(
         tester,
-        find.textContaining('rect [20.0, 10.0, 80.0, 40.0]'),
+        find.textContaining('box [20.0, 10.0, 80.0, 40.0]'),
       );
       await tester.pump(const Duration(milliseconds: 400));
 
@@ -484,7 +484,7 @@ void main() {
       await resize.up();
       await _until(
         tester,
-        find.textContaining('rect [20.0, 10.0, 120.0, 70.0]'),
+        find.textContaining('box [20.0, 10.0, 120.0, 70.0]'),
       );
 
       // Drag the inside to move it. It cannot leave the picture.
@@ -497,7 +497,7 @@ void main() {
       await move.up();
       await _until(
         tester,
-        find.textContaining('rect [80.0, 30.0, 120.0, 70.0]'),
+        find.textContaining('box [80.0, 30.0, 120.0, 70.0]'),
       );
       final after = tester.getRect(
         find.descendant(
@@ -536,7 +536,7 @@ void main() {
       await tester.tap(find.text('Apply'));
       await _until(
         tester,
-        find.textContaining('rect [25.0, 50.0, 50.0, 50.0]'),
+        find.textContaining('box [25.0, 50.0, 50.0, 50.0]'),
       );
       await tester.pump(const Duration(milliseconds: 400));
       await _until(tester, find.textContaining('120×70 from 200×100'));
@@ -600,7 +600,7 @@ void main() {
         );
       }
       await tester.tap(find.text('Apply'));
-      await _until(tester, find.textContaining('rect [4.0, 4.0, 10.0, 8.0]'));
+      await _until(tester, find.textContaining('box [4.0, 4.0, 10.0, 8.0]'));
       await _until(tester, find.byKey(const Key('box-outline-Box')));
       await tester.pump(const Duration(milliseconds: 400));
 
@@ -613,7 +613,7 @@ void main() {
       );
       await move.moveTo(inside + const Offset(6, 2));
       await move.up();
-      await _until(tester, find.textContaining('rect [10.0, 6.0, 10.0, 8.0]'));
+      await _until(tester, find.textContaining('box [10.0, 6.0, 10.0, 8.0]'));
       await tester.pump(const Duration(milliseconds: 400));
 
       final corner = tester.getCenter(
@@ -625,7 +625,7 @@ void main() {
       );
       await resize.moveTo(corner + const Offset(5, 3));
       await resize.up();
-      await _until(tester, find.textContaining('rect [10.0, 6.0, 15.0, 11.0]'));
+      await _until(tester, find.textContaining('box [10.0, 6.0, 15.0, 11.0]'));
 
       root.deleteSync(recursive: true);
     },

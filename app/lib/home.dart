@@ -421,7 +421,7 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  /// Where the color this line gets from above comes from, like "Color preset (line 2)", or
+  /// Where the color this line gets from above comes from, like "line 2 (Color preset)", or
   /// null when no line above sets one for it.
   String? _setColorSource(Map<String, dynamic> line) {
     final fed = line['fed_by'];
@@ -433,7 +433,7 @@ class _HomePageState extends State<HomePage> {
     if (index < 0) {
       return null;
     }
-    return '${_name(_lines[index]['fn'] as String? ?? '')} (line ${index + 1})';
+    return 'line ${index + 1} (${_name(_lines[index]['fn'] as String? ?? '')})';
   }
 
   /// Hide the options dialog and let the user click a color in the picture. The picture
@@ -1323,22 +1323,31 @@ class _HomePageState extends State<HomePage> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    TextButton(
-                      onPressed: _busy ? null : _openImage,
-                      child: const Text('Open image'),
+                    _toolbarButton(
+                      Icons.image_outlined,
+                      'Open image',
+                      'Open an image to preview the stack on',
+                      _busy ? null : _openImage,
                     ),
-                    TextButton(
-                      onPressed: _busy ? null : _openStack,
-                      child: const Text('Open stack'),
+                    _toolbarButton(
+                      Icons.folder_open,
+                      'Open stack',
+                      'Open a saved stack file',
+                      _busy ? null : _openStack,
                     ),
-                    TextButton(
-                      onPressed: _busy ? null : _saveStack,
-                      child: const Text('Save stack'),
+                    _toolbarButton(
+                      Icons.save_outlined,
+                      'Save stack',
+                      'Save the stack to a file',
+                      _busy ? null : _saveStack,
                     ),
-                    TextButton(
-                      onPressed: _busy ? null : () => _mutate({'op': 'new'}),
-                      child: const Text('New'),
+                    _toolbarButton(
+                      Icons.note_add_outlined,
+                      'New',
+                      'Start a new, empty stack',
+                      _busy ? null : () => _mutate({'op': 'new'}),
                     ),
+                    const _ToolbarDivider(),
                     IconButton(
                       tooltip: 'Undo',
                       onPressed: _busy ? null : () => _mutate({'op': 'undo'}),
@@ -1349,11 +1358,12 @@ class _HomePageState extends State<HomePage> {
                       onPressed: _busy ? null : () => _mutate({'op': 'redo'}),
                       icon: const Icon(Icons.redo),
                     ),
+                    const _ToolbarDivider(),
                     IconButton(
                       key: const Key('paste-image'),
                       tooltip: Platform.isMacOS
-                          ? 'Paste image (⌘V)'
-                          : 'Paste image (Ctrl+V)',
+                          ? 'Paste image from the clipboard (⌘V)'
+                          : 'Paste image from the clipboard (Ctrl+V)',
                       onPressed: _busy ? null : _paste,
                       icon: const Icon(Icons.content_paste),
                     ),
@@ -1529,6 +1539,28 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// A labelled toolbar button: icon, text and a tooltip saying what it does.
+  Widget _toolbarButton(
+    IconData icon,
+    String label,
+    String tip,
+    VoidCallback? onPressed,
+  ) {
+    // shortcut: icons drop out below 900 points so the labels still fit; upgrade to a
+    // menu if the toolbar grows.
+    final roomy = MediaQuery.sizeOf(context).width >= 900;
+    return Tooltip(
+      message: tip,
+      child: roomy
+          ? TextButton.icon(
+              onPressed: onPressed,
+              icon: Icon(icon, size: 18),
+              label: Text(label),
+            )
+          : TextButton(onPressed: onPressed, child: Text(label)),
+    );
+  }
+
   Widget _stackPane(String? block) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1559,7 +1591,21 @@ class _HomePageState extends State<HomePage> {
             container: true,
             label: 'Operation stack, ${_lines.length} operations',
             child: _lines.isEmpty
-                ? const Center(child: Text('Add an operation to start.'))
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Add an operation to start.'),
+                        const SizedBox(height: 8),
+                        FilledButton.tonalIcon(
+                          key: const Key('empty-add-operation'),
+                          onPressed: _busy ? null : _add,
+                          icon: const Icon(Icons.add),
+                          label: const Text('Add operation'),
+                        ),
+                      ],
+                    ),
+                  )
                 : ListView.builder(
                     itemCount: _lines.length,
                     itemBuilder: (context, index) => _lineTile(index),
@@ -1621,15 +1667,27 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      FilledButton(
-                        key: const Key('run-batch'),
-                        style: FilledButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                      Tooltip(
+                        // The reason Run is off, right on the button.
+                        message: block ?? '',
+                        child: FilledButton(
+                          key: const Key('run-batch'),
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            disabledBackgroundColor: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withValues(alpha: 0.2),
+                            disabledForegroundColor: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withValues(alpha: 0.7),
+                          ),
+                          onPressed: block == null && !_busy ? _run : null,
+                          child: Text(_dryRun ? 'Dry run' : 'Run'),
                         ),
-                        onPressed: block == null && !_busy ? _run : null,
-                        child: Text(_dryRun ? 'Dry run' : 'Run'),
                       ),
                       if (_batchRunning) ...[
                         const SizedBox(width: 8),
@@ -1715,50 +1773,78 @@ class _HomePageState extends State<HomePage> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Opacity(
-                      opacity: dim,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            _name(fn),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: text.bodySmall?.copyWith(
-                              fontSize: 12.5,
-                              height: 1.15,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Row(
-                            children: [
-                              if (alert.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 3),
-                                  child: Icon(
-                                    Icons.warning_amber_rounded,
-                                    size: 12,
-                                    color: scheme.error,
-                                  ),
-                                ),
-                              Expanded(
-                                child: Text(
-                                  alert.isEmpty ? _summary(line) : alert,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: text.bodySmall?.copyWith(
-                                    fontSize: 10.5,
-                                    height: 1.15,
-                                    color: alert.isEmpty
-                                        ? scheme.onSurfaceVariant
-                                        : scheme.error,
-                                  ),
-                                ),
+                    child: Listener(
+                      // A second click on the name soon after the first opens the
+                      // options. Watched on the raw pointer, so a single click still
+                      // selects at once (an onDoubleTap would hold every click back
+                      // until the double-click time runs out). The row's buttons and
+                      // checkbox are outside it.
+                      onPointerDown: (event) {
+                        final last = _lastRowDown;
+                        _lastRowDown = (id, event.timeStamp);
+                        if (last != null &&
+                            last.$1 == id &&
+                            event.timeStamp - last.$2 <=
+                                const Duration(milliseconds: 300)) {
+                          _lastRowDown = null;
+                          unawaited(_edit(line));
+                        }
+                      },
+                      child: Opacity(
+                        opacity: dim,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _name(fn),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.bodySmall?.copyWith(
+                                fontSize: 12.5,
+                                height: 1.15,
+                                fontWeight: FontWeight.w600,
                               ),
-                            ],
-                          ),
-                        ],
+                            ),
+                            Row(
+                              children: [
+                                if (alert.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 3),
+                                    child: Icon(
+                                      Icons.warning_amber_rounded,
+                                      size: 12,
+                                      color: scheme.error,
+                                    ),
+                                  ),
+                                Expanded(
+                                  // The row cuts a long summary short; hovering shows it whole.
+                                  child: Tooltip(
+                                    key: Key('summary-tip-$id'),
+                                    message: alert.isEmpty
+                                        ? _summary(line)
+                                        : alert,
+                                    waitDuration: const Duration(
+                                      milliseconds: 400,
+                                    ),
+                                    child: Text(
+                                      alert.isEmpty ? _summary(line) : alert,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: text.bodySmall?.copyWith(
+                                        fontSize: 10.5,
+                                        height: 1.15,
+                                        color: alert.isEmpty
+                                            ? scheme.onSurfaceVariant
+                                            : scheme.error,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -1784,7 +1870,11 @@ class _HomePageState extends State<HomePage> {
                             'to': index + 1,
                           }),
                   ),
-                  _lineButton('Options', Icons.tune, () => _edit(line)),
+                  _lineButton(
+                    'Options',
+                    Icons.edit_outlined,
+                    () => _edit(line),
+                  ),
                 ],
               ),
             ),
@@ -1794,19 +1884,22 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// The last pointer down on a stack row and when, to spot a double-click.
+  (String, Duration)? _lastRowDown;
+
   /// A small icon button for a stack line.
   Widget _lineButton(String tooltip, IconData icon, VoidCallback? onPressed) {
     return IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
-      icon: Icon(icon, size: 16),
-      iconSize: 16,
+      icon: Icon(icon, size: 18),
+      iconSize: 18,
       padding: EdgeInsets.zero,
-      visualDensity: VisualDensity.compact,
-      constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+      // Standard density: compact would take 8 points off the 30-point hit area.
+      constraints: const BoxConstraints.tightFor(width: 30, height: 30),
       style: IconButton.styleFrom(
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        minimumSize: const Size(26, 26),
+        minimumSize: const Size(30, 30),
         padding: EdgeInsets.zero,
       ),
     );
@@ -1815,13 +1908,36 @@ class _HomePageState extends State<HomePage> {
   /// The group an operation belongs to, from the catalog.
   String? _category(String id) => _spec(id)?['category'] as String?;
 
+  /// A short, plain description of a line's settings for its row: each setting by its
+  /// label, not its id, and where an input comes from by line. Ids stay for agents.
   String _summary(Map<String, dynamic> line) {
+    final specParams = {
+      for (final param in _maps(_spec(line['fn'] as String? ?? '')?['params']))
+        param['key']: param,
+    };
+    String words(Object? text) => '$text'.replaceAll('_', ' ');
+    // "Box" reads as "box" mid-sentence; "JPEG quality" keeps its capitals.
+    String lower(String text) =>
+        text.length > 1 && text[1] == text[1].toLowerCase()
+        ? text[0].toLowerCase() + text.substring(1)
+        : text;
+    String shown(Object? key, Object? value) {
+      final param = specParams[key];
+      if (value is bool) {
+        return value ? 'on' : 'off';
+      }
+      return param?['kind'] == 'enum' ? words(value) : '$value';
+    }
+
     final params = line['params'];
     final settings = params is Map && params.isNotEmpty
         ? params.entries
-              .map((entry) => '${entry.key} ${entry.value}')
+              .map((entry) {
+                final label = specParams[entry.key]?['label'] ?? entry.key;
+                return '${lower(words(label))} ${shown(entry.key, entry.value)}';
+              })
               .join(', ')
-        : line['fn'] as String? ?? '';
+        : 'no settings';
     // Say where an input comes from, so a value from another line is never a surprise.
     final fed = line['fed_by'];
     if (fed is! Map || fed.isEmpty) {
@@ -1829,7 +1945,11 @@ class _HomePageState extends State<HomePage> {
     }
     final sources = [
       for (final entry in fed.entries)
-        '${entry.key} from ${_name(_lines.firstWhere((l) => l['id'] == entry.value, orElse: () => const {})['fn'] as String? ?? '?')}',
+        if (_lines.indexWhere((l) => l['id'] == entry.value) case final index)
+          index < 0
+              ? 'uses the ${words(entry.key)} from a missing line'
+              : 'uses the ${words(entry.key)} from '
+                    '${_name(_lines[index]['fn'] as String? ?? '')} (line ${index + 1})',
     ];
     return '${sources.join(', ')} · $settings';
   }
@@ -1844,11 +1964,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _previewTitle() {
-    final index = _selection;
-    final before = _previewIsInput && index != null && index < _lines.length
-        ? 'before ${_name(_lines[index]['fn'] as String? ?? '')}'
-        : null;
-    final title = [?_imageName(), _previewLabel!, ?before].join(' · ');
+    final title = [?_imageName(), _previewLabel!, _previewStage()].join(' · ');
     // One line: a long name is cut with an ellipsis and the tooltip shows all of it.
     return Tooltip(
       message: title,
@@ -1860,6 +1976,19 @@ class _HomePageState extends State<HomePage> {
         overflow: TextOverflow.ellipsis,
       ),
     );
+  }
+
+  /// Which picture the preview shows: the original, the output of the selected line, or
+  /// the picture that reaches it.
+  String _previewStage() {
+    final index = _selection;
+    if (index == null || index >= _lines.length) {
+      return 'original image';
+    }
+    final name = _name(_lines[index]['fn'] as String? ?? '');
+    return _previewIsInput
+        ? 'before $name (input to line ${index + 1})'
+        : 'output of line ${index + 1} ($name)';
   }
 
   /// The open image's file name, for the title above the preview.
@@ -2155,22 +2284,28 @@ class _HomePageState extends State<HomePage> {
       required List<DropdownMenuItem<int>> items,
       required ValueChanged<int> onChanged,
     }) {
+      // Both pickers have the same width with their labels in a fixed column, so the
+      // two values start at the same x.
       return Padding(
-        padding: const EdgeInsets.only(right: 8),
+        padding: const EdgeInsets.only(right: 16),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('$title '),
-            DropdownButton<int>(
-              key: key,
-              value: value,
-              isDense: true,
-              items: items,
-              onChanged: (next) {
-                if (next != null) {
-                  onChanged(next);
-                }
-              },
+            SizedBox(width: 52, child: Text(title)),
+            SizedBox(
+              width: 220,
+              child: DropdownButton<int>(
+                key: key,
+                value: value,
+                isDense: true,
+                isExpanded: true,
+                items: items,
+                onChanged: (next) {
+                  if (next != null) {
+                    onChanged(next);
+                  }
+                },
+              ),
             ),
           ],
         ),
@@ -2190,7 +2325,13 @@ class _HomePageState extends State<HomePage> {
         items: [
           const DropdownMenuItem(value: -1, child: Text('Original image')),
           for (var i = 0; i < _lines.length; i++)
-            DropdownMenuItem(value: i, child: Text('After line ${label(i)}')),
+            DropdownMenuItem(
+              value: i,
+              child: Text(
+                'After line ${label(i)}',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
         ],
         onChanged: (next) {
           _beforeLine = next;
@@ -2206,12 +2347,19 @@ class _HomePageState extends State<HomePage> {
             value: -1,
             child: Text(
               _lines.isEmpty
-                  ? 'Last line'
-                  : 'Last line (${_afterIndexLabel()})',
+                  ? 'Output of the last line'
+                  : 'Output of line ${_afterIndexLabel()} (${_name(_lines[_afterIndex]['fn'] as String? ?? '')})',
+              overflow: TextOverflow.ellipsis,
             ),
           ),
           for (var i = 0; i < _lines.length; i++)
-            DropdownMenuItem(value: i, child: Text('After line ${label(i)}')),
+            DropdownMenuItem(
+              value: i,
+              child: Text(
+                'After line ${label(i)}',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
         ],
         onChanged: (next) {
           _afterLine = next < 0 ? null : next;
@@ -2313,6 +2461,7 @@ class _HomePageState extends State<HomePage> {
         children: [
           FilterChip(
             key: const Key('alpha-backdrop'),
+            visualDensity: VisualDensity.compact,
             avatar: const Icon(Icons.layers_outlined, size: 16),
             label: const Text('Fill alpha'),
             tooltip:
@@ -2345,7 +2494,7 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// The preview has nothing drawn over it, so the picture fills the pane with no margin.
+  /// The preview has nothing drawn over it, so it is just the picture.
   bool _plainPreview() {
     final shown = _previewSize;
     final line = _lineSize;
@@ -2358,6 +2507,11 @@ class _HomePageState extends State<HomePage> {
             _selectedBoxes().isEmpty &&
             marks.isEmpty);
   }
+
+  /// Space kept around the picture. A marker near the edge hangs over it, so the picture
+  /// always leaves this much room. It is the same for every line, so selecting another
+  /// line never changes the fit, and with it the zoom percentage.
+  static const double previewMargin = 48;
 
   /// The longest side, in screen points, the picture can be zoomed out to.
   static const double smallestPreview = 64;
@@ -2382,7 +2536,7 @@ class _HomePageState extends State<HomePage> {
     if (shown == null || shown.isEmpty) {
       return 1;
     }
-    final margin = _plainPreview() ? 0.0 : 48.0;
+    const margin = previewMargin;
     return [
       1.0,
       (pane.maxWidth - 2 * margin) / shown.width,
@@ -2496,22 +2650,28 @@ class _HomePageState extends State<HomePage> {
     if (_plainPreview() || shown == null || line == null) {
       if (!_comparing || shown == null || shown.isEmpty) {
         return Center(
-          child: _onAlphaBackdrop(
-            _alphaBackdrop,
-            Image.memory(_preview!, gaplessPlayback: true),
+          child: Padding(
+            padding: const EdgeInsets.all(previewMargin),
+            child: _onAlphaBackdrop(
+              _alphaBackdrop,
+              Image.memory(_preview!, gaplessPlayback: true),
+            ),
           ),
         );
       }
       // The picture at its own size, or smaller to fit, as a plain image would be.
       return Center(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: shown.width,
-            maxHeight: shown.height,
-          ),
-          child: AspectRatio(
-            aspectRatio: shown.width / shown.height,
-            child: _picture(),
+        child: Padding(
+          padding: const EdgeInsets.all(previewMargin),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: shown.width,
+              maxHeight: shown.height,
+            ),
+            child: AspectRatio(
+              aspectRatio: shown.width / shown.height,
+              child: _picture(),
+            ),
           ),
         ),
       );
@@ -2520,7 +2680,7 @@ class _HomePageState extends State<HomePage> {
       builder: (context, constraints) {
         // A marker near the edge hangs over it. The space around the picture is part of
         // this widget so a marker there can still be grabbed.
-        const margin = 48.0;
+        const margin = previewMargin;
         // The picture is drawn at its own size, or smaller to fit, as before.
         final fit = [
           1.0,
@@ -2674,10 +2834,22 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           if (_preview == null)
-            const Expanded(
+            Expanded(
               child: Center(
-                child: Text(
-                  'Open, drop or paste an image to preview the selected line.',
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Open, drop or paste an image to preview the selected line.',
+                    ),
+                    const SizedBox(height: 8),
+                    FilledButton.tonalIcon(
+                      key: const Key('empty-open-image'),
+                      onPressed: _busy ? null : _openImage,
+                      icon: const Icon(Icons.image_outlined),
+                      label: const Text('Choose an image'),
+                    ),
+                  ],
                 ),
               ),
             )
@@ -2685,80 +2857,96 @@ class _HomePageState extends State<HomePage> {
             if (_previewLabel != null)
               Padding(
                 padding: const EdgeInsets.all(8),
-                child: Row(
-                  children: [
-                    Expanded(child: _previewTitle()),
-                    _alphaBackdropChip(),
-                    if (_hasSelection)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: FilterChip(
-                          key: const Key('show-selection'),
-                          avatar: const Icon(Icons.highlight_alt, size: 16),
-                          label: const Text('Show selection'),
-                          tooltip: 'Tint the selected pixels red',
-                          selected: _showSelection,
-                          onSelected: (on) {
-                            setState(() => _showSelection = on);
-                            unawaited(_loadPreview());
-                          },
+                // The chips keep one row of fixed height. When the pane is too narrow for
+                // them all they scroll sideways, and the title always keeps some room.
+                child: LayoutBuilder(
+                  builder: (context, header) => Row(
+                    children: [
+                      Expanded(child: _previewTitle()),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: math.max(0, header.maxWidth - 160),
                         ),
-                      ),
-                    ListenableBuilder(
-                      listenable: _view,
-                      builder: (context, _) => _view.value.isIdentity()
-                          ? const SizedBox.shrink()
-                          : Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ActionChip(
-                                key: const Key('reset-view'),
-                                avatar: const Icon(
-                                  Icons.fit_screen_outlined,
-                                  size: 16,
+                        child: SingleChildScrollView(
+                          key: const Key('preview-chips'),
+                          scrollDirection: Axis.horizontal,
+                          reverse: true,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _alphaBackdropChip(),
+                              // Kept in the row (just hidden) so the toolbar does not shift as the
+                              // selected line changes.
+                              Visibility(
+                                visible: _hasSelection,
+                                maintainSize: true,
+                                maintainState: true,
+                                maintainAnimation: true,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: FilterChip(
+                                    // Only the visible chip carries the key: a hidden one is not there to use.
+                                    key: _hasSelection
+                                        ? const Key('show-selection')
+                                        : null,
+                                    visualDensity: VisualDensity.compact,
+                                    avatar: const Icon(
+                                      Icons.highlight_alt,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Show selection'),
+                                    tooltip: 'Tint the selected pixels red',
+                                    selected: _showSelection,
+                                    onSelected: (on) {
+                                      setState(() => _showSelection = on);
+                                      unawaited(_loadPreview());
+                                    },
+                                  ),
                                 ),
-                                label: const Text('Fit'),
-                                tooltip:
-                                    'Put the picture back to fit the window',
-                                onPressed: _resetView,
                               ),
-                            ),
-                    ),
-                    if (_selection != null && !_previewIsInput)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: FilterChip(
-                          key: const Key('compare'),
-                          avatar: const Icon(Icons.compare, size: 16),
-                          label: const Text('Compare'),
-                          tooltip: _compareNote ?? 'Slide a line across the picture to see it before and after the selected line',
-                          selected: _compare,
-                          onSelected: (on) {
-                            setState(() {
-                              _compare = on;
-                              // Each reveal starts with the line in the middle.
-                              _split = 0.5;
-                              if (!on) {
-                                _before = null;
-                                _compareNote = null;
-                              }
-                            });
-                            unawaited(_loadPreview());
-                          },
+                              if (_selection != null && !_previewIsInput)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: FilterChip(
+                                    key: const Key('compare'),
+                                    visualDensity: VisualDensity.compact,
+                                    avatar: const Icon(Icons.compare, size: 16),
+                                    label: const Text('Compare'),
+                                    tooltip: _compareNote ?? 'Slide a line across the picture to see it before and after the selected line',
+                                    selected: _compare,
+                                    onSelected: (on) {
+                                      setState(() {
+                                        _compare = on;
+                                        // Each reveal starts with the line in the middle.
+                                        _split = 0.5;
+                                        if (!on) {
+                                          _before = null;
+                                          _compareNote = null;
+                                        }
+                                      });
+                                      unawaited(_loadPreview());
+                                    },
+                                  ),
+                                ),
+                              if (_wantsInputView() ||
+                                  _showResult && _selectedLineMovesPixels())
+                                FilterChip(
+                                  key: const Key('show-result'),
+                                  visualDensity: VisualDensity.compact,
+                                  label: const Text('Show result'),
+                                  tooltip: 'Show what the selected line makes, instead of its box over the picture it works on',
+                                  selected: _showResult,
+                                  onSelected: (on) {
+                                    setState(() => _showResult = on);
+                                    unawaited(_loadPreview());
+                                  },
+                                ),
+                            ],
+                          ),
                         ),
                       ),
-                    if (_wantsInputView() ||
-                        _showResult && _selectedLineMovesPixels())
-                      FilterChip(
-                        key: const Key('show-result'),
-                        label: const Text('Show result'),
-                        tooltip: 'Show what the selected line makes, instead of its box over the picture it works on',
-                        selected: _showResult,
-                        onSelected: (on) {
-                          setState(() => _showResult = on);
-                          unawaited(_loadPreview());
-                        },
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             if (_compareWanted)
@@ -2825,7 +3013,29 @@ class _HomePageState extends State<HomePage> {
                         bottom: 8,
                         child: ListenableBuilder(
                           listenable: _view,
-                          builder: (context, _) => _zoomControl(),
+                          builder: (context, _) => Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // Next to the zoom it undoes, so the header above the
+                              // picture keeps its layout while zooming.
+                              if (!_view.value.isIdentity())
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: ActionChip(
+                                    key: const Key('reset-view'),
+                                    visualDensity: VisualDensity.compact,
+                                    avatar: const Icon(
+                                      Icons.fit_screen_outlined,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Fit'),
+                                    tooltip: 'Put the picture back to fit the window',
+                                    onPressed: _resetView,
+                                  ),
+                                ),
+                              _zoomControl(),
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -2875,8 +3085,12 @@ class _HomePageState extends State<HomePage> {
   Widget _batchBar() {
     // The folder buttons keep one width so the two path fields start at the same place.
     Widget folderButton(String label, VoidCallback onPressed) => SizedBox(
-      width: 120,
-      child: OutlinedButton(onPressed: onPressed, child: Text(label)),
+      width: 148,
+      child: OutlinedButton.icon(
+        onPressed: onPressed,
+        icon: const Icon(Icons.folder_open, size: 18),
+        label: Text(label, maxLines: 1, softWrap: false),
+      ),
     );
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
@@ -2952,7 +3166,7 @@ class _HomePageState extends State<HomePage> {
           ),
           if (_status(_runBlock()) case final status?)
             Padding(
-              padding: const EdgeInsets.only(top: 4, left: 128),
+              padding: const EdgeInsets.only(top: 4, left: 156),
               child: Text(
                 status,
                 key: status == 'Results are saved beside the originals.'
@@ -2978,6 +3192,17 @@ class _HomePageState extends State<HomePage> {
     }
     return null;
   }
+}
+
+/// A thin vertical rule that groups toolbar buttons.
+class _ToolbarDivider extends StatelessWidget {
+  const _ToolbarDivider();
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+    height: 24,
+    child: VerticalDivider(width: 17, indent: 2, endIndent: 2),
+  );
 }
 
 class _PathField extends StatefulWidget {
@@ -3180,11 +3405,17 @@ class _CatalogDialogState extends State<_CatalogDialog> {
                     message: group,
                     child: ChoiceChip(
                       key: Key('group-$group'),
-                      label: Icon(
+                      // Icon and name, so the colors in the stack read as groups.
+                      avatar: Icon(
                         categoryStyle(group).icon,
                         size: 16,
                         color: categoryStyle(group).color,
                       ),
+                      label: Text(
+                        categoryStyle(group).label,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      showCheckmark: false,
                       visualDensity: VisualDensity.compact,
                       selected: _group == group,
                       onSelected: (on) =>
@@ -3208,7 +3439,7 @@ class _CatalogDialogState extends State<_CatalogDialog> {
                         style: const TextStyle(fontSize: 13),
                       ),
                       subtitle: Text(
-                        '${spec['category']} · ${spec['id']}',
+                        '${spec['category']}',
                         style: const TextStyle(fontSize: 11),
                       ),
                       // Operations whose heavy step can run on the GPU (Settings).
@@ -3288,16 +3519,7 @@ class _OptionsDialogState extends State<_OptionsDialog> {
     // instead of nothing, which would read "null" and then fail to apply.
     for (final param in _params) {
       final key = param['key'] as String;
-      if (_values[key] == null) {
-        final kind = param['kind'];
-        _values[key] =
-            param['default'] ??
-            (kind == 'rect'
-                ? [0.0, 0.0, 0.0, 0.0]
-                : (kind == 'point' || kind == 'size' || kind == 'range')
-                ? [0.0, 0.0]
-                : null);
-      }
+      _values[key] ??= _defaultOf(param);
     }
     HardwareKeyboard.instance.addHandler(_enterApplies);
   }
@@ -3334,7 +3556,63 @@ class _OptionsDialogState extends State<_OptionsDialog> {
     return true;
   }
 
-  List<Map<String, dynamic>> get _params => _maps(widget.spec['params']);
+  /// The settings in the order the dialog shows them. Four sides read top, right,
+  /// bottom, left (the CSS order) whatever order the engine lists them in.
+  List<Map<String, dynamic>> get _params {
+    final params = _maps(widget.spec['params']);
+    const sides = ['top', 'right', 'bottom', 'left'];
+    final slots = [
+      for (var i = 0; i < params.length; i++)
+        if (sides.contains(params[i]['key'])) i,
+    ];
+    if (slots.length != sides.length) {
+      return params;
+    }
+    final bySide = {for (final i in slots) params[i]['key']: params[i]};
+    final ordered = [...params];
+    for (var n = 0; n < slots.length; n++) {
+      ordered[slots[n]] = bySide[sides[n]]!;
+    }
+    return ordered;
+  }
+
+  /// The engine's default for [param], or zeros for a shape with none.
+  static Object? _defaultOf(Map<String, dynamic> param) {
+    final kind = param['kind'];
+    return param['default'] ??
+        (kind == 'rect'
+            ? [0.0, 0.0, 0.0, 0.0]
+            : (kind == 'point' || kind == 'size' || kind == 'range')
+            ? [0.0, 0.0]
+            : null);
+  }
+
+  /// Bumped by Reset so the fields are built again from the default values.
+  int _generation = 0;
+
+  void _resetToDefaults() {
+    setState(() {
+      for (final param in _params) {
+        _values[param['key'] as String] = _defaultOf(param);
+      }
+      _error = null;
+      _generation++;
+    });
+  }
+
+  /// The unit after a number: px for pixels, % and ° for percent and angles.
+  static String? _unit(Map<String, dynamic> param) {
+    final kind = param['kind'];
+    if (param['pixels'] == true &&
+        (kind == 'int' || kind == 'float' || kind == 'size')) {
+      return 'px';
+    }
+    return switch (kind) {
+      'percent' => '%',
+      'angle' => '°',
+      _ => null,
+    };
+  }
 
   /// A color line above stands in for the setting [key] until the user takes the color back.
   bool _setColorApplies(String key) =>
@@ -3413,6 +3691,7 @@ class _OptionsDialogState extends State<_OptionsDialog> {
         width: 420,
         child: SingleChildScrollView(
           child: Column(
+            key: ValueKey('options-$_generation'),
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (final param in _params) _editor(param),
@@ -3431,6 +3710,11 @@ class _OptionsDialogState extends State<_OptionsDialog> {
         ),
       ),
       actions: [
+        TextButton(
+          key: const Key('options-reset'),
+          onPressed: _resetToDefaults,
+          child: const Text('Reset to defaults'),
+        ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Cancel'),
@@ -3560,6 +3844,7 @@ class _OptionsDialogState extends State<_OptionsDialog> {
                         initialValue: '${numbers.length > i ? numbers[i] : 0}',
                         decoration: InputDecoration(
                           labelText: ['x', 'y', 'w', 'h'][i],
+                          suffixText: param['pixels'] == true ? 'px' : null,
                         ),
                         onChanged: (text) {
                           // Start from what the other fields hold now, not what they held
@@ -3585,7 +3870,7 @@ class _OptionsDialogState extends State<_OptionsDialog> {
     }
     return TextFormField(
       initialValue: '$value',
-      decoration: InputDecoration(labelText: label),
+      decoration: InputDecoration(labelText: label, suffixText: _unit(param)),
       onChanged: (text) => _values[key] = text,
     );
   }
