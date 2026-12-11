@@ -1758,7 +1758,7 @@ class _HomePageState extends State<HomePage> {
     final selected = _selection == index;
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final dim = enabled ? 1.0 : 0.45;
+    final dim = enabled ? 1.0 : 0.6;
     return Semantics(
       container: true,
       selected: selected,
@@ -1870,9 +1870,11 @@ class _HomePageState extends State<HomePage> {
                                       style: text.bodySmall?.copyWith(
                                         fontSize: 10.5,
                                         height: 1.15,
-                                        color: alert.isEmpty
-                                            ? scheme.onSurfaceVariant
-                                            : scheme.error,
+                                        color: alert.isNotEmpty
+                                            ? scheme.error
+                                            : selected
+                                            ? scheme.onSecondaryContainer
+                                            : scheme.onSurfaceVariant,
                                       ),
                                     ),
                                   ),
