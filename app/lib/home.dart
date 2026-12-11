@@ -113,6 +113,9 @@ class _HomePageState extends State<HomePage> {
   ));
   int _rev = 0;
 
+  /// Operation ids added this session, newest first, for the top of the Add dialog.
+  final List<String> _recentOperations = [];
+
   /// Bumped whenever the document's image is (re)opened, so the Image path field shows the
   /// loaded path again even when a typed edit left it different from an unchanged document.
   int _imageRevision = 0;
@@ -396,10 +399,18 @@ class _HomePageState extends State<HomePage> {
   Future<void> _add() async {
     final id = await showDialog<String>(
       context: context,
-      builder: (context) => _CatalogDialog(catalog: _catalog),
+      builder: (context) =>
+          _CatalogDialog(catalog: _catalog, recent: _recentOperations),
     );
     _resetView();
     if (id != null) {
+      // Most recent first, no repeats, a handful kept. Lasts until the app closes.
+      _recentOperations
+        ..remove(id)
+        ..insert(0, id);
+      if (_recentOperations.length > 5) {
+        _recentOperations.removeLast();
+      }
       await _mutate({'op': 'insert', 'fn': id});
     }
   }
@@ -3456,9 +3467,12 @@ List<Map<String, dynamic>> _maps(Object? value) {
 }
 
 class _CatalogDialog extends StatefulWidget {
-  const _CatalogDialog({required this.catalog});
+  const _CatalogDialog({required this.catalog, this.recent = const []});
 
   final List<Map<String, dynamic>> catalog;
+
+  /// Ids of operations added lately, newest first. Shown on top while nothing is filtered.
+  final List<String> recent;
 
   @override
   State<_CatalogDialog> createState() => _CatalogDialogState();
@@ -3499,8 +3513,63 @@ class _CatalogDialogState extends State<_CatalogDialog> {
       return inGroup &&
           (query.isEmpty || id.contains(query) || name.contains(query));
     }).toList();
+    final recent = _query.isEmpty && _group == null
+        ? [
+            for (final id in widget.recent)
+              for (final spec in widget.catalog)
+                if (spec['id'] == id) spec,
+          ]
+        : <Map<String, dynamic>>[];
+    final total = widget.catalog.length;
+    Widget tile(Map<String, dynamic> spec) => ListTile(
+      dense: true,
+      visualDensity: VisualDensity.compact,
+      leading: CategoryBadge(category: spec['category'] as String?),
+      title: Text(
+        spec['name'] as String? ?? '',
+        style: const TextStyle(fontSize: 13),
+      ),
+      subtitle: Text(
+        '${spec['category']}',
+        style: const TextStyle(fontSize: 11),
+      ),
+      // Operations whose heavy step can run on the GPU (Settings).
+      trailing: spec['gpu'] == true
+          ? Tooltip(
+              message: 'Can run on the GPU (Settings, Enable GPU)',
+              child: Container(
+                key: Key('gpu-tag-${spec['id']}'),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  'GPU',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ),
+            )
+          : null,
+      onTap: () => Navigator.pop(context, spec['id'] as String),
+    );
     return AlertDialog(
-      title: const Text('Add operation'),
+      title: Row(
+        children: [
+          const Expanded(child: Text('Add operation')),
+          IconButton(
+            key: const Key('catalog-close'),
+            tooltip: 'Close (Esc)',
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.close),
+          ),
+        ],
+      ),
       content: SizedBox(
         width: 460,
         height: 460,
@@ -3541,57 +3610,35 @@ class _CatalogDialogState extends State<_CatalogDialog> {
                   ),
               ],
             ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  matches.length == total
+                      ? '$total operations'
+                      : '${matches.length} of $total operations',
+                  key: const Key('catalog-count'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ),
             Expanded(
               child: ListView(
                 children: [
-                  for (final spec in matches)
-                    ListTile(
-                      dense: true,
-                      visualDensity: VisualDensity.compact,
-                      leading: CategoryBadge(
-                        category: spec['category'] as String?,
+                  if (recent.isNotEmpty) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                      child: Text(
+                        'Recent',
+                        key: const Key('catalog-recent'),
+                        style: Theme.of(context).textTheme.labelMedium,
                       ),
-                      title: Text(
-                        spec['name'] as String? ?? '',
-                        style: const TextStyle(fontSize: 13),
-                      ),
-                      subtitle: Text(
-                        '${spec['category']}',
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                      // Operations whose heavy step can run on the GPU (Settings).
-                      trailing: spec['gpu'] == true
-                          ? Tooltip(
-                              message:
-                                  'Can run on the GPU (Settings, Enable GPU)',
-                              child: Container(
-                                key: Key('gpu-tag-${spec['id']}'),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .primary,
-                                  ),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  'GPU',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .primary,
-                                  ),
-                                ),
-                              ),
-                            )
-                          : null,
-                      onTap: () => Navigator.pop(context, spec['id'] as String),
                     ),
+                    for (final spec in recent) tile(spec),
+                    const Divider(),
+                  ],
+                  for (final spec in matches) tile(spec),
                 ],
               ),
             ),
