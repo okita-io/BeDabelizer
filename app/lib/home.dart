@@ -1323,22 +1323,31 @@ class _HomePageState extends State<HomePage> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    TextButton(
-                      onPressed: _busy ? null : _openImage,
-                      child: const Text('Open image'),
+                    _toolbarButton(
+                      Icons.image_outlined,
+                      'Open image',
+                      'Open an image to preview the stack on',
+                      _busy ? null : _openImage,
                     ),
-                    TextButton(
-                      onPressed: _busy ? null : _openStack,
-                      child: const Text('Open stack'),
+                    _toolbarButton(
+                      Icons.folder_open,
+                      'Open stack',
+                      'Open a saved stack file',
+                      _busy ? null : _openStack,
                     ),
-                    TextButton(
-                      onPressed: _busy ? null : _saveStack,
-                      child: const Text('Save stack'),
+                    _toolbarButton(
+                      Icons.save_outlined,
+                      'Save stack',
+                      'Save the stack to a file',
+                      _busy ? null : _saveStack,
                     ),
-                    TextButton(
-                      onPressed: _busy ? null : () => _mutate({'op': 'new'}),
-                      child: const Text('New'),
+                    _toolbarButton(
+                      Icons.note_add_outlined,
+                      'New',
+                      'Start a new, empty stack',
+                      _busy ? null : () => _mutate({'op': 'new'}),
                     ),
+                    const _ToolbarDivider(),
                     IconButton(
                       tooltip: 'Undo',
                       onPressed: _busy ? null : () => _mutate({'op': 'undo'}),
@@ -1349,11 +1358,12 @@ class _HomePageState extends State<HomePage> {
                       onPressed: _busy ? null : () => _mutate({'op': 'redo'}),
                       icon: const Icon(Icons.redo),
                     ),
+                    const _ToolbarDivider(),
                     IconButton(
                       key: const Key('paste-image'),
                       tooltip: Platform.isMacOS
-                          ? 'Paste image (⌘V)'
-                          : 'Paste image (Ctrl+V)',
+                          ? 'Paste image from the clipboard (⌘V)'
+                          : 'Paste image from the clipboard (Ctrl+V)',
                       onPressed: _busy ? null : _paste,
                       icon: const Icon(Icons.content_paste),
                     ),
@@ -1529,6 +1539,28 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// A labelled toolbar button: icon, text and a tooltip saying what it does.
+  Widget _toolbarButton(
+    IconData icon,
+    String label,
+    String tip,
+    VoidCallback? onPressed,
+  ) {
+    // shortcut: icons drop out below 900 points so the labels still fit; upgrade to a
+    // menu if the toolbar grows.
+    final roomy = MediaQuery.sizeOf(context).width >= 900;
+    return Tooltip(
+      message: tip,
+      child: roomy
+          ? TextButton.icon(
+              onPressed: onPressed,
+              icon: Icon(icon, size: 18),
+              label: Text(label),
+            )
+          : TextButton(onPressed: onPressed, child: Text(label)),
+    );
+  }
+
   Widget _stackPane(String? block) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1559,7 +1591,21 @@ class _HomePageState extends State<HomePage> {
             container: true,
             label: 'Operation stack, ${_lines.length} operations',
             child: _lines.isEmpty
-                ? const Center(child: Text('Add an operation to start.'))
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Add an operation to start.'),
+                        const SizedBox(height: 8),
+                        FilledButton.tonalIcon(
+                          key: const Key('empty-add-operation'),
+                          onPressed: _busy ? null : _add,
+                          icon: const Icon(Icons.add),
+                          label: const Text('Add operation'),
+                        ),
+                      ],
+                    ),
+                  )
                 : ListView.builder(
                     itemCount: _lines.length,
                     itemBuilder: (context, index) => _lineTile(index),
@@ -1621,15 +1667,27 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      FilledButton(
-                        key: const Key('run-batch'),
-                        style: FilledButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                      Tooltip(
+                        // The reason Run is off, right on the button.
+                        message: block ?? '',
+                        child: FilledButton(
+                          key: const Key('run-batch'),
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            disabledBackgroundColor: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withValues(alpha: 0.2),
+                            disabledForegroundColor: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withValues(alpha: 0.7),
+                          ),
+                          onPressed: block == null && !_busy ? _run : null,
+                          child: Text(_dryRun ? 'Dry run' : 'Run'),
                         ),
-                        onPressed: block == null && !_busy ? _run : null,
-                        child: Text(_dryRun ? 'Dry run' : 'Run'),
                       ),
                       if (_batchRunning) ...[
                         const SizedBox(width: 8),
@@ -2674,10 +2732,22 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
           if (_preview == null)
-            const Expanded(
+            Expanded(
               child: Center(
-                child: Text(
-                  'Open, drop or paste an image to preview the selected line.',
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Open, drop or paste an image to preview the selected line.',
+                    ),
+                    const SizedBox(height: 8),
+                    FilledButton.tonalIcon(
+                      key: const Key('empty-open-image'),
+                      onPressed: _busy ? null : _openImage,
+                      icon: const Icon(Icons.image_outlined),
+                      label: const Text('Choose an image'),
+                    ),
+                  ],
                 ),
               ),
             )
@@ -2875,8 +2945,12 @@ class _HomePageState extends State<HomePage> {
   Widget _batchBar() {
     // The folder buttons keep one width so the two path fields start at the same place.
     Widget folderButton(String label, VoidCallback onPressed) => SizedBox(
-      width: 120,
-      child: OutlinedButton(onPressed: onPressed, child: Text(label)),
+      width: 148,
+      child: OutlinedButton.icon(
+        onPressed: onPressed,
+        icon: const Icon(Icons.folder_open, size: 18),
+        label: Text(label, maxLines: 1, softWrap: false),
+      ),
     );
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
@@ -2952,7 +3026,7 @@ class _HomePageState extends State<HomePage> {
           ),
           if (_status(_runBlock()) case final status?)
             Padding(
-              padding: const EdgeInsets.only(top: 4, left: 128),
+              padding: const EdgeInsets.only(top: 4, left: 156),
               child: Text(
                 status,
                 key: status == 'Results are saved beside the originals.'
@@ -2978,6 +3052,17 @@ class _HomePageState extends State<HomePage> {
     }
     return null;
   }
+}
+
+/// A thin vertical rule that groups toolbar buttons.
+class _ToolbarDivider extends StatelessWidget {
+  const _ToolbarDivider();
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+    height: 24,
+    child: VerticalDivider(width: 17, indent: 2, endIndent: 2),
+  );
 }
 
 class _PathField extends StatefulWidget {
