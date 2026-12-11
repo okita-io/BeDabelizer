@@ -1902,11 +1902,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _previewTitle() {
-    final index = _selection;
-    final before = _previewIsInput && index != null && index < _lines.length
-        ? 'before ${_name(_lines[index]['fn'] as String? ?? '')}'
-        : null;
-    final title = [?_imageName(), _previewLabel!, ?before].join(' · ');
+    final title = [?_imageName(), _previewLabel!, _previewStage()].join(' · ');
     // One line: a long name is cut with an ellipsis and the tooltip shows all of it.
     return Tooltip(
       message: title,
@@ -1918,6 +1914,19 @@ class _HomePageState extends State<HomePage> {
         overflow: TextOverflow.ellipsis,
       ),
     );
+  }
+
+  /// Which picture the preview shows: the original, the output of the selected line, or
+  /// the picture that reaches it.
+  String _previewStage() {
+    final index = _selection;
+    if (index == null || index >= _lines.length) {
+      return 'original image';
+    }
+    final name = _name(_lines[index]['fn'] as String? ?? '');
+    return _previewIsInput
+        ? 'before $name (input to line ${index + 1})'
+        : 'output of line ${index + 1} ($name)';
   }
 
   /// The open image's file name, for the title above the preview.
@@ -2213,22 +2222,28 @@ class _HomePageState extends State<HomePage> {
       required List<DropdownMenuItem<int>> items,
       required ValueChanged<int> onChanged,
     }) {
+      // Both pickers have the same width with their labels in a fixed column, so the
+      // two values start at the same x.
       return Padding(
-        padding: const EdgeInsets.only(right: 8),
+        padding: const EdgeInsets.only(right: 16),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('$title '),
-            DropdownButton<int>(
-              key: key,
-              value: value,
-              isDense: true,
-              items: items,
-              onChanged: (next) {
-                if (next != null) {
-                  onChanged(next);
-                }
-              },
+            SizedBox(width: 52, child: Text(title)),
+            SizedBox(
+              width: 220,
+              child: DropdownButton<int>(
+                key: key,
+                value: value,
+                isDense: true,
+                isExpanded: true,
+                items: items,
+                onChanged: (next) {
+                  if (next != null) {
+                    onChanged(next);
+                  }
+                },
+              ),
             ),
           ],
         ),
@@ -2248,7 +2263,13 @@ class _HomePageState extends State<HomePage> {
         items: [
           const DropdownMenuItem(value: -1, child: Text('Original image')),
           for (var i = 0; i < _lines.length; i++)
-            DropdownMenuItem(value: i, child: Text('After line ${label(i)}')),
+            DropdownMenuItem(
+              value: i,
+              child: Text(
+                'After line ${label(i)}',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
         ],
         onChanged: (next) {
           _beforeLine = next;
@@ -2264,12 +2285,19 @@ class _HomePageState extends State<HomePage> {
             value: -1,
             child: Text(
               _lines.isEmpty
-                  ? 'Last line'
-                  : 'Last line (${_afterIndexLabel()})',
+                  ? 'Output of the last line'
+                  : 'Output of line ${_afterIndexLabel()} (${_name(_lines[_afterIndex]['fn'] as String? ?? '')})',
+              overflow: TextOverflow.ellipsis,
             ),
           ),
           for (var i = 0; i < _lines.length; i++)
-            DropdownMenuItem(value: i, child: Text('After line ${label(i)}')),
+            DropdownMenuItem(
+              value: i,
+              child: Text(
+                'After line ${label(i)}',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
         ],
         onChanged: (next) {
           _afterLine = next < 0 ? null : next;
