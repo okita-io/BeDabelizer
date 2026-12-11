@@ -3,6 +3,7 @@
 //! The stack model, registry, preview cache, and batch runner live here.
 //! This crate has no UI dependency.
 
+pub mod background_alpha;
 pub mod batch;
 pub mod cancel;
 #[cfg(test)]

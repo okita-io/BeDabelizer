@@ -728,6 +728,10 @@ Built after the first vertical slice. Requirements are FR-AGT-1 to FR-AGT-11 in 
 | T-13.6 | Windows transport for the control socket (named pipe) | todo |
 | T-13.7 | MCP resources for stack files and operation docs; prompts for common jobs | todo |
 
+## Background to alpha
+
+Added `background_to_alpha` (Features): colour-to-alpha unmixing with white, magenta and custom backgrounds, softness, glow keep and an optional AI subject guard. Tests are in `engine/core/tests/background_to_alpha*.rs`. Known limit: foregrounds with no saturated channel against the background come out partly transparent (see README).
+
 ## Release gates
 
 Version 1.0 ships when all of these hold:
