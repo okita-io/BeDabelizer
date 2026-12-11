@@ -2649,6 +2649,58 @@ class _HomePageState extends State<HomePage> {
     _zoomToPercent(next);
   }
 
+  /// Thin position bars on the right and bottom edges while the picture is zoomed in, so
+  /// it is clear how much lies outside the pane and where the view is.
+  Widget _scrollIndicators(BoxConstraints pane) => IgnorePointer(
+    child: ListenableBuilder(
+      listenable: _view,
+      builder: (context, _) {
+        final m = _view.value.storage;
+        final s = _viewScale();
+        if (s <= 1.001 || pane.maxWidth <= 0 || pane.maxHeight <= 0) {
+          return const SizedBox.shrink();
+        }
+        final color = Theme.of(context).colorScheme.onSurface
+            .withValues(alpha: 0.6);
+        double start(double translation, double extent) =>
+            (-translation / s / extent).clamp(0.0, 1 - 1 / s);
+        final x = start(m[12], pane.maxWidth);
+        final y = start(m[13], pane.maxHeight);
+        return Stack(
+          key: const Key('scroll-indicators'),
+          children: [
+            Positioned(
+              key: const Key('scroll-indicator-x'),
+              left: x * pane.maxWidth,
+              width: pane.maxWidth / s,
+              bottom: 2,
+              height: 4,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            Positioned(
+              key: const Key('scroll-indicator-y'),
+              top: y * pane.maxHeight,
+              height: pane.maxHeight / s,
+              right: 2,
+              width: 4,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+
   Widget _zoomControl() {
     final pane = _pane;
     final scale = _viewScale();
@@ -2992,80 +3044,105 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
             Expanded(
-              child: LayoutBuilder(
-                builder: (context, pane) {
-                  _pane = pane;
-                  final minZoom = _minZoom(pane);
-                  // The view cannot shrink past its pan boundary, so the boundary is as large
-                  // as the smallest zoom needs: at that zoom the boundary is the pane, which
-                  // holds the picture in the middle. Closer in, it leaves that much room to
-                  // pan, never unbounded, and Fit brings the picture back.
-                  // A picture that cannot zoom out keeps no margin, as before, so it
-                  // cannot be panned at its fitted size.
-                  final room = minZoom >= 1
-                      ? 0.0
-                      : (1 / minZoom - 1) / 2 + 0.01;
-                  final viewer = InteractiveViewer(
-                    key: const Key('preview-viewer'),
-                    transformationController: _view,
-                    // Zoom out to see the picture from a distance, down to 64 points across.
-                    minScale: minZoom,
-                    maxScale: largestZoom,
-                    boundaryMargin: EdgeInsets.symmetric(
-                      horizontal: pane.maxWidth * room,
-                      vertical: pane.maxHeight * room,
-                    ),
-                    // Dragging a marker or a box moves it, not the view.
-                    panEnabled:
-                        _markerDrag == null &&
-                        _boxDrag == null &&
-                        !_splitDragging,
-                    child: _previewWithMarkers(),
-                  );
-                  return Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Semantics(
-                        container: true,
-                        image: true,
-                        label: _previewLabel == null
-                            ? 'Preview'
-                            : 'Preview: ${[?_imageName(), _previewLabel!].join(', ')}',
-                        child: viewer,
-                      ),
-                      Positioned(
-                        right: 8,
-                        bottom: 8,
-                        child: ListenableBuilder(
-                          listenable: _view,
-                          builder: (context, _) => Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              // Next to the zoom it undoes, so the header above the
-                              // picture keeps its layout while zooming.
-                              if (!_view.value.isIdentity())
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  child: ActionChip(
-                                    key: const Key('reset-view'),
-                                    visualDensity: VisualDensity.compact,
-                                    avatar: const Icon(
-                                      Icons.fit_screen_outlined,
-                                      size: 16,
-                                    ),
-                                    label: const Text('Fit'),
-                                    tooltip: 'Put the picture back to fit the window',
-                                    onPressed: _resetView,
-                                  ),
-                                ),
-                              _zoomControl(),
-                            ],
+              child: Stack(
+                children: [
+                  // The controls have a strip of their own below the picture, so they
+                  // never cover its corner. The strip is fixed, so the pane (and the
+                  // fit) do not change when the zoom popup opens.
+                  Positioned.fill(
+                    bottom: 52,
+                    child: LayoutBuilder(
+                      builder: (context, pane) {
+                        if (_pane != pane) {
+                          // The zoom bar below the picture reads the pane size, and is built
+                          // before this runs.
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) {
+                              setState(() {});
+                            }
+                          });
+                        }
+                        _pane = pane;
+                        final minZoom = _minZoom(pane);
+                        // The view cannot shrink past its pan boundary, so the boundary is as large
+                        // as the smallest zoom needs: at that zoom the boundary is the pane, which
+                        // holds the picture in the middle. Closer in, it leaves that much room to
+                        // pan, never unbounded, and Fit brings the picture back.
+                        // A picture that cannot zoom out keeps no margin, as before, so it
+                        // cannot be panned at its fitted size.
+                        final room = minZoom >= 1
+                            ? 0.0
+                            : (1 / minZoom - 1) / 2 + 0.01;
+                        final viewer = InteractiveViewer(
+                          key: const Key('preview-viewer'),
+                          transformationController: _view,
+                          // Zoom out to see the picture from a distance, down to 64 points across.
+                          minScale: minZoom,
+                          maxScale: largestZoom,
+                          boundaryMargin: EdgeInsets.symmetric(
+                            horizontal: pane.maxWidth * room,
+                            vertical: pane.maxHeight * room,
                           ),
-                        ),
+                          // Dragging a marker or a box moves it, not the view.
+                          panEnabled:
+                              _markerDrag == null &&
+                              _boxDrag == null &&
+                              !_splitDragging,
+                          child: _previewWithMarkers(),
+                        );
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Semantics(
+                              container: true,
+                              image: true,
+                              label: _previewLabel == null
+                                  ? 'Preview'
+                                  : 'Preview: ${[?_imageName(), _previewLabel!].join(', ')}',
+                              child: viewer,
+                            ),
+                            _scrollIndicators(pane),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                  Positioned(
+                    right: 12,
+                    bottom: 4,
+                    child: ListenableBuilder(
+                      listenable: _view,
+                      builder: (context, _) => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ActionChip(
+                            key: const Key('reset-view'),
+                            visualDensity: VisualDensity.compact,
+                            avatar: const Icon(
+                              Icons.fit_screen_outlined,
+                              size: 16,
+                            ),
+                            label: const Text('Fit'),
+                            tooltip: 'Put the picture back to fit the window',
+                            onPressed: _view.value.isIdentity()
+                                ? null
+                                : _resetView,
+                          ),
+                          const SizedBox(width: 6),
+                          ActionChip(
+                            key: const Key('actual-size'),
+                            visualDensity: VisualDensity.compact,
+                            label: const Text('100%'),
+                            tooltip: 'One image pixel per screen point',
+                            onPressed: _zoomToActualSize,
+                          ),
+                          const SizedBox(width: 6),
+                          _zoomControl(),
+                        ],
                       ),
-                    ],
-                  );
-                },
+                    ),
+                  ),
+                ],
               ),
             ),
             if (_videoPath != null && _videoFrames > 0)
