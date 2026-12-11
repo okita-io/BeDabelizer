@@ -2371,6 +2371,7 @@ class _HomePageState extends State<HomePage> {
         children: [
           FilterChip(
             key: const Key('alpha-backdrop'),
+            visualDensity: VisualDensity.compact,
             avatar: const Icon(Icons.layers_outlined, size: 16),
             label: const Text('Fill alpha'),
             tooltip:
@@ -2403,7 +2404,7 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// The preview has nothing drawn over it, so the picture fills the pane with no margin.
+  /// The preview has nothing drawn over it, so it is just the picture.
   bool _plainPreview() {
     final shown = _previewSize;
     final line = _lineSize;
@@ -2416,6 +2417,11 @@ class _HomePageState extends State<HomePage> {
             _selectedBoxes().isEmpty &&
             marks.isEmpty);
   }
+
+  /// Space kept around the picture. A marker near the edge hangs over it, so the picture
+  /// always leaves this much room. It is the same for every line, so selecting another
+  /// line never changes the fit, and with it the zoom percentage.
+  static const double previewMargin = 48;
 
   /// The longest side, in screen points, the picture can be zoomed out to.
   static const double smallestPreview = 64;
@@ -2440,7 +2446,7 @@ class _HomePageState extends State<HomePage> {
     if (shown == null || shown.isEmpty) {
       return 1;
     }
-    final margin = _plainPreview() ? 0.0 : 48.0;
+    const margin = previewMargin;
     return [
       1.0,
       (pane.maxWidth - 2 * margin) / shown.width,
@@ -2554,22 +2560,28 @@ class _HomePageState extends State<HomePage> {
     if (_plainPreview() || shown == null || line == null) {
       if (!_comparing || shown == null || shown.isEmpty) {
         return Center(
-          child: _onAlphaBackdrop(
-            _alphaBackdrop,
-            Image.memory(_preview!, gaplessPlayback: true),
+          child: Padding(
+            padding: const EdgeInsets.all(previewMargin),
+            child: _onAlphaBackdrop(
+              _alphaBackdrop,
+              Image.memory(_preview!, gaplessPlayback: true),
+            ),
           ),
         );
       }
       // The picture at its own size, or smaller to fit, as a plain image would be.
       return Center(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: shown.width,
-            maxHeight: shown.height,
-          ),
-          child: AspectRatio(
-            aspectRatio: shown.width / shown.height,
-            child: _picture(),
+        child: Padding(
+          padding: const EdgeInsets.all(previewMargin),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: shown.width,
+              maxHeight: shown.height,
+            ),
+            child: AspectRatio(
+              aspectRatio: shown.width / shown.height,
+              child: _picture(),
+            ),
           ),
         ),
       );
@@ -2578,7 +2590,7 @@ class _HomePageState extends State<HomePage> {
       builder: (context, constraints) {
         // A marker near the edge hangs over it. The space around the picture is part of
         // this widget so a marker there can still be grabbed.
-        const margin = 48.0;
+        const margin = previewMargin;
         // The picture is drawn at its own size, or smaller to fit, as before.
         final fit = [
           1.0,
@@ -2755,80 +2767,96 @@ class _HomePageState extends State<HomePage> {
             if (_previewLabel != null)
               Padding(
                 padding: const EdgeInsets.all(8),
-                child: Row(
-                  children: [
-                    Expanded(child: _previewTitle()),
-                    _alphaBackdropChip(),
-                    if (_hasSelection)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: FilterChip(
-                          key: const Key('show-selection'),
-                          avatar: const Icon(Icons.highlight_alt, size: 16),
-                          label: const Text('Show selection'),
-                          tooltip: 'Tint the selected pixels red',
-                          selected: _showSelection,
-                          onSelected: (on) {
-                            setState(() => _showSelection = on);
-                            unawaited(_loadPreview());
-                          },
+                // The chips keep one row of fixed height. When the pane is too narrow for
+                // them all they scroll sideways, and the title always keeps some room.
+                child: LayoutBuilder(
+                  builder: (context, header) => Row(
+                    children: [
+                      Expanded(child: _previewTitle()),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: math.max(0, header.maxWidth - 160),
                         ),
-                      ),
-                    ListenableBuilder(
-                      listenable: _view,
-                      builder: (context, _) => _view.value.isIdentity()
-                          ? const SizedBox.shrink()
-                          : Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ActionChip(
-                                key: const Key('reset-view'),
-                                avatar: const Icon(
-                                  Icons.fit_screen_outlined,
-                                  size: 16,
+                        child: SingleChildScrollView(
+                          key: const Key('preview-chips'),
+                          scrollDirection: Axis.horizontal,
+                          reverse: true,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _alphaBackdropChip(),
+                              // Kept in the row (just hidden) so the toolbar does not shift as the
+                              // selected line changes.
+                              Visibility(
+                                visible: _hasSelection,
+                                maintainSize: true,
+                                maintainState: true,
+                                maintainAnimation: true,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: FilterChip(
+                                    // Only the visible chip carries the key: a hidden one is not there to use.
+                                    key: _hasSelection
+                                        ? const Key('show-selection')
+                                        : null,
+                                    visualDensity: VisualDensity.compact,
+                                    avatar: const Icon(
+                                      Icons.highlight_alt,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Show selection'),
+                                    tooltip: 'Tint the selected pixels red',
+                                    selected: _showSelection,
+                                    onSelected: (on) {
+                                      setState(() => _showSelection = on);
+                                      unawaited(_loadPreview());
+                                    },
+                                  ),
                                 ),
-                                label: const Text('Fit'),
-                                tooltip:
-                                    'Put the picture back to fit the window',
-                                onPressed: _resetView,
                               ),
-                            ),
-                    ),
-                    if (_selection != null && !_previewIsInput)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: FilterChip(
-                          key: const Key('compare'),
-                          avatar: const Icon(Icons.compare, size: 16),
-                          label: const Text('Compare'),
-                          tooltip: _compareNote ?? 'Slide a line across the picture to see it before and after the selected line',
-                          selected: _compare,
-                          onSelected: (on) {
-                            setState(() {
-                              _compare = on;
-                              // Each reveal starts with the line in the middle.
-                              _split = 0.5;
-                              if (!on) {
-                                _before = null;
-                                _compareNote = null;
-                              }
-                            });
-                            unawaited(_loadPreview());
-                          },
+                              if (_selection != null && !_previewIsInput)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: FilterChip(
+                                    key: const Key('compare'),
+                                    visualDensity: VisualDensity.compact,
+                                    avatar: const Icon(Icons.compare, size: 16),
+                                    label: const Text('Compare'),
+                                    tooltip: _compareNote ?? 'Slide a line across the picture to see it before and after the selected line',
+                                    selected: _compare,
+                                    onSelected: (on) {
+                                      setState(() {
+                                        _compare = on;
+                                        // Each reveal starts with the line in the middle.
+                                        _split = 0.5;
+                                        if (!on) {
+                                          _before = null;
+                                          _compareNote = null;
+                                        }
+                                      });
+                                      unawaited(_loadPreview());
+                                    },
+                                  ),
+                                ),
+                              if (_wantsInputView() ||
+                                  _showResult && _selectedLineMovesPixels())
+                                FilterChip(
+                                  key: const Key('show-result'),
+                                  visualDensity: VisualDensity.compact,
+                                  label: const Text('Show result'),
+                                  tooltip: 'Show what the selected line makes, instead of its box over the picture it works on',
+                                  selected: _showResult,
+                                  onSelected: (on) {
+                                    setState(() => _showResult = on);
+                                    unawaited(_loadPreview());
+                                  },
+                                ),
+                            ],
+                          ),
                         ),
                       ),
-                    if (_wantsInputView() ||
-                        _showResult && _selectedLineMovesPixels())
-                      FilterChip(
-                        key: const Key('show-result'),
-                        label: const Text('Show result'),
-                        tooltip: 'Show what the selected line makes, instead of its box over the picture it works on',
-                        selected: _showResult,
-                        onSelected: (on) {
-                          setState(() => _showResult = on);
-                          unawaited(_loadPreview());
-                        },
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             if (_compareWanted)
@@ -2895,7 +2923,29 @@ class _HomePageState extends State<HomePage> {
                         bottom: 8,
                         child: ListenableBuilder(
                           listenable: _view,
-                          builder: (context, _) => _zoomControl(),
+                          builder: (context, _) => Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // Next to the zoom it undoes, so the header above the
+                              // picture keeps its layout while zooming.
+                              if (!_view.value.isIdentity())
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: ActionChip(
+                                    key: const Key('reset-view'),
+                                    visualDensity: VisualDensity.compact,
+                                    avatar: const Icon(
+                                      Icons.fit_screen_outlined,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Fit'),
+                                    tooltip: 'Put the picture back to fit the window',
+                                    onPressed: _resetView,
+                                  ),
+                                ),
+                              _zoomControl(),
+                            ],
+                          ),
                         ),
                       ),
                     ],
