@@ -9,12 +9,13 @@
 //! is scaled back to the picture's size with a bilinear filter.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, Once, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 use image::{GrayImage, RgbImage, imageops::FilterType};
 use ort::session::Session;
 use ort::session::builder::AutoDevicePolicy;
+use ort::session::{NoSelectedOutputs, RunOptions};
 use ort::value::TensorRef;
 use serde_json::{Value, json};
 
@@ -232,6 +233,25 @@ fn load(
         .map_err(failed)
 }
 
+/// The model run in flight, so another thread can ask it to stop.
+static RUNNING: Mutex<Option<Arc<RunOptions<NoSelectedOutputs>>>> = Mutex::new(None);
+
+/// Ask the model run in flight to stop at its next safe point. It then fails with the
+/// cancel code. Does nothing when no run is in flight. Never waits for the model, so
+/// it is safe to call while a run holds the model lock.
+///
+/// shortcut: ONNX Runtime stops between graph nodes, not inside one, so the stop can
+/// lag by the slowest node (tens of milliseconds to a second on BEN3, CPU).
+pub fn interrupt() {
+    if let Some(run) = RUNNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
+        let _ = run.terminate();
+    }
+}
+
 /// The subject of `image` as a soft mask the size of the image.
 pub fn subject_mask(image: &Image, model: &Path) -> Result<Mask> {
     let (width, height) = (image.width(), image.height());
@@ -267,6 +287,7 @@ pub fn subject_mask(image: &Image, model: &Path) -> Result<Mask> {
         }
     }
 
+    crate::cancel::check_current()?;
     let coreml = components::choices().coreml && std::env::consts::OS == "macos";
     let mut guard = LOADED
         .lock()
@@ -309,7 +330,26 @@ pub fn subject_mask(image: &Image, model: &Path) -> Result<Mask> {
     loaded.used = Instant::now();
     let shape = [1usize, 3, SIDE as usize, SIDE as usize];
     let tensor = TensorRef::from_array_view((shape, &*data)).map_err(failed)?;
-    let outputs = loaded.session.run(ort::inputs![tensor]).map_err(failed)?;
+    // Register before the last check: a cancel lands either here (terminate) or in the
+    // check, never between.
+    let options = Arc::new(RunOptions::new().map_err(failed)?);
+    *RUNNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(&options));
+    let ran = crate::cancel::check_current().and_then(|()| {
+        let result = loaded
+            .session
+            .run_with_options(ort::inputs![tensor], &*options);
+        // A terminated run is an error from the runtime; report it as a cancel.
+        match (result, crate::cancel::check_current()) {
+            (_, Err(cancelled)) => Err(cancelled),
+            (result, Ok(())) => result.map_err(failed),
+        }
+    });
+    *RUNNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    let outputs = ran?;
     let bytes: Vec<u8> = if ben3 {
         ben3_mask_bytes(&outputs, plane)?
     } else {

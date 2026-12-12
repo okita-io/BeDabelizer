@@ -56,6 +56,7 @@ pub use batch::{BatchControl, BatchRequest, Report, list_images, run_batch, run_
 pub use cancel::CancelToken;
 pub use error::{EngineError, ErrorCode, Result};
 pub use image::Image;
+pub use ml::interrupt as interrupt_model;
 pub use ml::status as model_status;
 pub use ops::builtin_registry;
 pub use settings::Settings;

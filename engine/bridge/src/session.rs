@@ -173,6 +173,7 @@ pub fn call(request: &str) -> String {
         ("preview", Some(value)) => return call_preview(value),
         ("open_image", Some(value)) => return call_open_image(value),
         ("video_frame", Some(value)) => return call_video_frame(value),
+        ("video_peek", Some(value)) => return call_video_peek(value),
         ("export_image", Some(value)) => return call_export_image(value),
         ("wait_change", Some(value)) => {
             let since = value.get("since").and_then(Value::as_u64).unwrap_or(0);
@@ -216,6 +217,7 @@ fn cancel_preview() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .cancel();
+    bedabelizer_core::interrupt_model();
 }
 
 /// Cancel the running preview and return the token for a new one.
@@ -224,6 +226,7 @@ fn begin_preview() -> Arc<CancelToken> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     current.cancel();
+    bedabelizer_core::interrupt_model();
     let token = Arc::new(CancelToken::new());
     *current = Arc::clone(&token);
     token
@@ -381,6 +384,76 @@ fn export_image(job: &PreviewJob, path: &std::path::Path) -> Result<Value, Engin
     }))
 }
 
+/// The raw frame at proxy size, for the window to show while the user scrubs. It does not
+/// run the stack and does not open the frame, so the document is untouched. A render
+/// that is still going is for an older frame, so it is cancelled first.
+fn call_video_peek(value: &Value) -> String {
+    let source = match required_str(value, "path") {
+        Ok(path) => PathBuf::from(path),
+        Err(err) => return fail(err),
+    };
+    let requested = value.get("frame").and_then(Value::as_u64).unwrap_or(0);
+    cancel_preview();
+    let (ffmpeg, settings) = {
+        let session = lock_session();
+        (
+            session.settings.ffmpeg_path.clone(),
+            session.settings.clone(),
+        )
+    };
+    let result = (|| {
+        let info = bedabelizer_core::video::probe(&source, ffmpeg.as_deref())?;
+        let index = u32::try_from(requested)
+            .unwrap_or(u32::MAX)
+            .min(info.frames.saturating_sub(1));
+        let file = bedabelizer_core::video::cached_frame(&source, index, &info, ffmpeg.as_deref())?;
+        let (image, _) = io::decode(&file, &settings)?;
+        let shown = fit_long_edge(&image, settings.proxy_long_edge)?;
+        let bytes = io::encode(
+            &shown,
+            &FormatState {
+                format: OutputFormat::Png,
+                quality: 80,
+                lossless: true,
+                background: Rgba::new(255, 255, 255, 255),
+            },
+        )?;
+        let scale = f64::from(shown.width()) / f64::from(image.width().max(1));
+        Ok::<_, EngineError>(json!({
+            "preview": {
+                "png": base64(&bytes),
+                "width": shown.width(),
+                "height": shown.height(),
+                "line_width": image.width(),
+                "line_height": image.height(),
+                "source_width": image.width(),
+                "source_height": image.height(),
+                "proxy": scale < 1.0,
+                "selection": false,
+                "selection_shown": false,
+                "scale": scale,
+                "marks": [],
+                "raw": true,
+            },
+            "video": {
+                "path": source.display().to_string(),
+                "frame": index,
+                "frames": info.frames,
+                "fps": info.fps,
+                "width": info.width,
+                "height": info.height,
+            },
+        }))
+    })();
+    match result {
+        Ok(mut body) => {
+            body["ok"] = json!(true);
+            body.to_string()
+        }
+        Err(err) => fail(err),
+    }
+}
+
 /// Read one frame of a video and open it as the picture, so the stack and Save
 /// apply to that frame. The reply also names the video and where the frame sits.
 fn call_video_frame(value: &Value) -> String {
@@ -389,6 +462,9 @@ fn call_video_frame(value: &Value) -> String {
         Err(err) => return fail(err),
     };
     let requested = value.get("frame").and_then(Value::as_u64).unwrap_or(0);
+    // A render of an earlier frame is stale now. Stop it before this call spends time
+    // reading the frame, so it does not compete for the model or the processor.
+    cancel_preview();
     let ffmpeg = {
         let session = lock_session();
         session.settings.ffmpeg_path.clone()

@@ -196,6 +196,8 @@ pub(crate) fn run_lines(
     after_line: &mut dyn FnMut(usize, &Image, &Produced, &LayerState),
 ) -> Result<()> {
     state.output.backdrop = stack.alpha_backdrop();
+    // Slow operations (a model run) poll this render's token through `check_current`.
+    let _scope = crate::cancel::scope(cancel);
     for index in range {
         cancel.check()?;
         let line = &stack.lines()[index];

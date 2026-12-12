@@ -86,8 +86,6 @@ class _HomePageState extends State<HomePage> {
   int _videoFrames = 0;
   // The frame under the pointer while the slider is dragged, before that frame is loaded.
   int? _videoScrub;
-  int? _videoWanted;
-  bool _videoLoading = false;
   final FocusNode _focus = FocusNode(debugLabel: 'window');
   bool _dragging = false;
   // Set while the user picks a color from the preview for an options dialog.
@@ -589,7 +587,8 @@ class _HomePageState extends State<HomePage> {
     _videoFrame = 0;
     _videoFrames = 0;
     _videoScrub = null;
-    _videoWanted = null;
+    _settleTimer?.cancel();
+    _stackShownFor = null;
   }
 
   /// Open [path] and show frame [frame] (0 is the first). The stack then edits that frame.
@@ -618,13 +617,94 @@ class _HomePageState extends State<HomePage> {
         _videoPath = video['path'] as String? ?? path;
         _videoFrame = (video['frame'] as num?)?.toInt() ?? frame;
         _videoFrames = (video['frames'] as num?)?.toInt() ?? 0;
+        _stackShownFor = _videoFrame;
       } else {
         _clearVideo();
       }
     });
   }
 
-  /// Show another frame of the open video. Repeated calls keep only the latest frame.
+  /// How long the user must stay on a frame before a stack with a slow (AI) operation
+  /// starts on it. Showing the frame itself never waits for this.
+  static const videoSettle = videoSettleTime;
+
+  Timer? _settleTimer;
+  int? _peekWanted;
+  Completer<void>? _peeking;
+
+  /// Running the stack on a frame takes long when an enabled line uses the AI model
+  /// (backend ONNX, or Background to alpha with Protect subject). Such a stack waits for
+  /// [videoSettle] after the last frame change. Any other stack renders at once.
+  bool get _stackIsSlow {
+    for (final line in _lines) {
+      if (line['enabled'] == false) {
+        continue;
+      }
+      final spec = _spec(line['fn'] as String? ?? '');
+      final params = line['params'];
+      if (spec?['backend'] == 'onnx' ||
+          (params is Map && params['protect_subject'] == true)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// The slider is moving over [frame]: show that raw frame now and drop any stack run
+  /// for an older one. The stack does not run until the user lets go.
+  void _scrubTo(int frame) {
+    final path = _videoPath;
+    if (path == null || _videoFrames < 1) {
+      return;
+    }
+    final index = frame.clamp(0, _videoFrames - 1);
+    _settleTimer?.cancel();
+    _settleTimer = null;
+    _stackShownFor = null;
+    _processGen++;
+    _previewSeq++;
+    setState(() {
+      _videoScrub = index;
+      _busy = false;
+    });
+    unawaited(_peek(path, index));
+  }
+
+  /// Show the raw frame, keeping only the latest request. The engine also stops a stack
+  /// run that is still going for an older frame.
+  Future<void> _peek(String path, int frame) async {
+    _peekWanted = frame;
+    if (_peeking != null) {
+      return;
+    }
+    final done = _peeking = Completer<void>();
+    try {
+      while (mounted && _peekWanted != null) {
+        final next = _peekWanted!;
+        _peekWanted = null;
+        final response = await _call({
+          'op': 'video_peek',
+          'path': path,
+          'frame': next,
+        });
+        // A newer frame was asked for meanwhile, or a stack result is already shown.
+        if (!mounted || _peekWanted != null || _stackShownFor == next) {
+          continue;
+        }
+        _applyPreview(response?['preview']);
+      }
+    } finally {
+      _peeking = null;
+      done.complete();
+    }
+  }
+
+  /// The frame whose stack result is on screen, so a late raw frame never covers it.
+  int? _stackShownFor;
+  int _processGen = 0;
+
+  /// Show frame [frame] of the open video (slider released, or an arrow key): the raw
+  /// frame at once, then the stack on it once the frame has settled.
   Future<void> _showFrame(int frame) async {
     final path = _videoPath;
     final count = _videoFrames;
@@ -632,44 +712,52 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final index = frame.clamp(0, count - 1);
-    if (index == _videoFrame && _videoWanted == null && !_videoLoading) {
+    if (index == _videoFrame &&
+        _videoScrub == null &&
+        _stackShownFor == index) {
       return;
     }
+    _stackShownFor = null;
+    _settleTimer?.cancel();
+    _processGen++;
+    _previewSeq++;
     setState(() {
       _videoFrame = index;
       _videoScrub = null;
+      _busy = false;
     });
-    _videoWanted = index;
-    if (_videoLoading) {
+    unawaited(_peek(path, index));
+    _settleTimer = Timer(
+      _stackIsSlow ? videoSettle : Duration.zero,
+      () => unawaited(_processFrame(path, index)),
+    );
+  }
+
+  /// Run the stack on [frame]. The raw frame stays up while it runs.
+  Future<void> _processFrame(String path, int index) async {
+    final pending = _peeking;
+    if (pending != null) {
+      await pending.future;
+    }
+    if (!mounted || index != _videoFrame || _videoScrub != null) {
       return;
     }
-    _videoLoading = true;
+    final gen = ++_processGen;
+    final seq = ++_previewSeq;
+    setState(() => _busy = true);
     try {
-      while (mounted && _videoWanted != null) {
-        final next = _videoWanted!;
-        _videoWanted = null;
-        final seq = ++_previewSeq;
-        setState(() => _busy = true);
-        final response = await _call({
-          'op': 'video_frame',
-          'path': path,
-          'frame': next,
-          'quality': 'proxy',
-        });
-        await _finishPreview(seq, response);
-        if (!mounted || seq != _previewSeq) {
-          continue;
-        }
-        final video = response?['video'];
-        if (video is Map) {
-          setState(() {
-            _videoFrame = (video['frame'] as num?)?.toInt() ?? next;
-          });
-        }
+      final response = await _call({
+        'op': 'video_frame',
+        'path': path,
+        'frame': index,
+        'quality': 'proxy',
+      });
+      await _finishPreview(seq, response);
+      if (mounted && seq == _previewSeq && response?['preview'] != null) {
+        _stackShownFor = index;
       }
     } finally {
-      _videoLoading = false;
-      if (mounted) {
+      if (mounted && gen == _processGen) {
         setState(() => _busy = false);
       }
     }
@@ -924,7 +1012,8 @@ class _HomePageState extends State<HomePage> {
     if (_videoPath != null && _videoFrames > 1) {
       unawaited(
         _showFrame(
-          _videoFrame + (key == LogicalKeyboardKey.arrowRight ? 1 : -1),
+          (_videoScrub ?? _videoFrame) +
+              (key == LogicalKeyboardKey.arrowRight ? 1 : -1),
         ),
       );
       return KeyEventResult.handled;
@@ -1173,6 +1262,7 @@ class _HomePageState extends State<HomePage> {
     _view.dispose();
     _focus.dispose();
     _progressTimer?.cancel();
+    _settleTimer?.cancel();
     _modelTimer?.cancel();
     super.dispose();
   }
@@ -3207,7 +3297,7 @@ class _HomePageState extends State<HomePage> {
               VideoFrameBar(
                 frame: _videoScrub ?? _videoFrame,
                 frames: _videoFrames,
-                onScrub: (frame) => setState(() => _videoScrub = frame),
+                onScrub: _scrubTo,
                 onCommit: (frame) {
                   setState(() => _videoScrub = null);
                   unawaited(_showFrame(frame));

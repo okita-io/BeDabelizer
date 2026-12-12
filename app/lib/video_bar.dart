@@ -1,5 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+/// How long the user must stay on a frame before a stack with a slow (AI) operation
+/// starts on it.
+const videoSettleTime = Duration(milliseconds: 250);
+
 /// The frame slider and counter shown under the preview while a video is open.
 class VideoFrameBar extends StatelessWidget {
   const VideoFrameBar({
