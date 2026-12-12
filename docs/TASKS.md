@@ -30,6 +30,7 @@ Parallel work: after M1, M2, M4 and M5 can proceed in parallel, as can the UI tr
 | M10 Flutter app | T-10.1 to T-10.18 | todo |
 | M11 Performance and hardening | T-11.1 to T-11.4 | todo |
 | M12 Packaging and release | T-12.1 to T-12.4 | todo |
+| M14 Image restoration (AI) | T-14.S1 to T-14.S9, T-14.C1 to C3, T-14.R1 to R3, T-14.A1 to A2, T-14.W1 to W2 | todo (plan only) |
 
 ---
 
@@ -732,6 +733,158 @@ Built after the first vertical slice. Requirements are FR-AGT-1 to FR-AGT-11 in 
 ## Background to alpha
 
 Added `background_to_alpha` (Features): colour-to-alpha unmixing with white, magenta and custom backgrounds, softness, glow keep and an optional AI subject guard. Tests are in `engine/core/tests/background_to_alpha*.rs`. Known limit: foregrounds with no saturated channel against the background come out partly transparent (see README).
+
+## M14 Image restoration and upscaling (AI)
+
+Plan and evidence: [restoration-plan.md](restoration-plan.md). One operation, `restore_upscale` ("Restore / upscale (AI)"), several downloadable models, built the way BEN3 was (T-6.7). Nothing here ships a model. Decisions 1 to 6 in the plan (section 8) must be answered before the tasks that name them.
+
+**Order.** Group S (shared) first. S1 to S3 can start together; the rest of S waits on them as listed. Group C (Real-CUGAN) and group R (Real-ESRGAN) follow and can run in parallel once S6 is done. Group A (APISR) and group W (SwinIR family) are later.
+
+**Files that collide.** Tasks that edit the same file must not run in parallel: `engine/core/src/components.rs` (S2, C1, R1, A1, W1), `engine/core/src/ml.rs` (S3, S4), `engine/core/src/registry.rs` and `stack.rs` (S5), `app/lib/settings_panel.dart` (S7, and one line in each model group), `engine/bridge/src/session.rs` (the id-list test: S2 and every model group), `README.md` (S9 and each model group). Do model groups one after another in the shared files, or rebase on each other.
+
+### Shared work
+
+### T-14.S1 Tiling helper
+- **Needs**: none
+- **Parallel**: yes (new file `engine/core/src/tiles.rs`, no overlap with S2, S3)
+- **Do**: Pure-Rust tiler: split by tile size and overlap, reflect-pad edge tiles and pad to a multiple of M, call a closure per tile, write at scale S, feather-blend overlaps, check cancel and report progress between tiles. Refuse a result above the output cap (setting, default 100 MP).
+- **Accept**:
+  - With an identity closure at scale 1 the output equals the input exactly, for odd sizes, sizes smaller than one tile, and a 1 × N strip.
+  - With a closure that doubles pixels (nearest) at scale 2, the output equals a plain 2x nearest resize, with no seam at tile borders.
+  - Memory stays under one output buffer plus two tiles (checked with a counting allocator in the test, not by guess).
+  - A cancel between tiles returns the cancel code within one tile.
+  - A request over the cap fails before any tile runs and names the size.
+- **Tests**: Unit and Prop (random sizes, tile sizes, overlaps), new file only.
+
+### T-14.S2 Component ids for restoration, group and licence plumbing
+- **Needs**: none
+- **Parallel**: yes, but touches `components.rs` and the bridge id-list test; serialise with every model group
+- **Do**: Teach `describe()` and the Settings payload the group `"Image restoration"`. No model yet; add the first id in C1.
+- **Accept**: The component status call lists the group name; existing ids, folders and licence tests are unchanged.
+- **Tests**: Unit; update the bridge id-list test only by adding ids (do not edit existing assertions).
+
+### T-14.S3 Reusable model runner in `ml.rs`
+- **Needs**: none
+- **Parallel**: no with S4 (same file)
+- **Do**: Extract the load, cache, `working()` and `RUNNING` parts of `subject_mask` into a function that runs a closure on the session. `subject_mask` calls it. Add the stage "Restoring tile n of m" to `Stage` and `status()`.
+- **Accept**: `ml_status_tests`, the BEN3 and BiRefNet opt-in tests and the CI suite pass with no edits to existing tests; `interrupt()` still ends a run in flight; a mask run after a restore run loads the mask model (one model resident).
+- **Tests**: Unit for the stage text. Opt-in model tests unchanged.
+
+### T-14.S4 Restoration runner (`restore.rs`)
+- **Needs**: T-14.S1, T-14.S3
+- **Do**: Per-model descriptor (input binding, extra scalar inputs, output type `u8` or `f32`, scale, pad multiple, overlap, preferred tile, clamp). Alpha split with edge bleed under transparent pixels and Lanczos3 for alpha. 8-bit in and out (comment the limit). Copy metadata and orientation. `Ctx.scale < 1.0` path: Lanczos resize, no model.
+- **Accept**:
+  - A fake descriptor with a tiny hand-built ONNX-free closure upscales an RGBA fixture: opaque pixels follow the closure, alpha equals a Lanczos resize of the source alpha, no colour from fully transparent pixels reaches an opaque edge pixel.
+  - At proxy scale the output has the right dimensions and the model is not called.
+  - An output above the cap is refused before inference.
+- **Tests**: Unit with a closure in place of the session; Int against a real model is in the model groups.
+
+### T-14.S5 `OnnxRestore` backend and the alert
+- **Needs**: T-14.S2
+- **Parallel**: no with other edits to `registry.rs`, `stack.rs`, `describe.rs`, `conformance.rs`
+- **Do**: Add `Backend::OnnxRestore`, a `Backends.onnx_restore` flag (ONNX Runtime plus at least one restoration model), the `describe.rs` string, `backend_name` text "image restoration (download a model in Settings, Components)", the conformance skip, and a second alert when the chosen model is not installed or lacks the chosen scale.
+- **Accept**: With no model the operation is hidden and a stack that uses it shows `E_BACKEND_MISSING` with the new wording; with only a mask model installed it is still hidden (regression test); a chosen-but-missing model names the model; the catalogue count test is updated for the new operation only.
+- **Tests**: Unit for each case, new test file; the catalogue count in the existing test changes by the one operation and nothing else.
+
+### T-14.S6 The operation `restore_upscale`
+- **Needs**: T-14.S4, T-14.S5
+- **Do**: Register the operation (Filters), parameters `model`, `scale`, `strength`, `denoise`, `tile` as in the plan section 5.1, Auto rule (5.6: Real-ESRGAN if installed else Real-CUGAN; never a licence-restricted model), validation of unsupported model and scale pairs.
+- **Accept**: Spec passes the SPEC 8.3 template apart from the model run (skipped like other AI operations); unsupported pairs alert at validation time; `auto` never returns a model whose component is flagged restricted (tested with a fake registry of components).
+- **Tests**: Unit and spec tests; no real model needed.
+
+### T-14.S7 Settings text and panel
+- **Needs**: T-14.S2
+- **Parallel**: after C1 or R1 adds a first component; serialise with other edits of `settings_panel.dart`
+- **Do**: Intro text for the group (what it does, runs here, Auto never uses restricted-licence models, large pictures are slow, CPU-only note if decision 3 says so), memory line reused.
+- **Accept**: Widget test: the group appears with its components, Download is disabled until the licence is accepted, the licence dialog shows the real text; layout does not overflow at the smallest window width the other groups support.
+- **Tests**: Widget test, new file only.
+
+### T-14.S8 App: slow-stack check and progress
+- **Needs**: T-14.S5
+- **Do**: `home.dart` `_stackIsSlow` also matches `onnx_restore`. Show "Restoring tile n of m" in the existing model progress line. Show the "plain resize in preview" note on the line (decision 4).
+- **Accept**: Widget test: scrubbing a video with a restoration line shows the raw frame at once and runs the stack once, after the settle delay (same shape as the PR #15 tests). The note appears on proxy previews and disappears on the settled render.
+- **Tests**: Widget test, new file only.
+
+### T-14.S9 Docs
+- **Needs**: T-14.S6
+- **Do**: README section for the operation (measured numbers from your machine, the 100 MP cap, the CPU-only note, licence list), SPEC operation table row, `restoration-plan.md` status line updated, `docs/modules` entry if the repository keeps one for operations.
+- **Accept**: Every claim in the README matches a test or a measurement recorded in the PR; no numbers copied from the plan without being re-measured with the app's engine (ONNX Runtime 1.31.1).
+- **Tests**: Link check.
+
+### Real-CUGAN (anime) — build first
+
+### T-14.C1 Components: Real-CUGAN 2x and 4x
+- **Needs**: T-14.S2, decision 1
+- **Parallel**: no with other `components.rs` edits
+- **Do**: Add ids `realcugan_2x` and `realcugan_4x` (conservative), pinned to the chosen repository revision, size and SHA-256 (plan 3.1: `up2x-latest-conservative.onnx` 5,167,295 bytes `9b8a3f01…767fc`; `up4x-latest-conservative.onnx` 5,657,846 bytes `0a475c58…b5d7`, if the Hoshino repo is kept). Licence file `engine/core/licenses/realcugan.txt` with the bilibili MIT text from a pinned upstream commit. `describe()` text says anime only.
+- **Accept**: Install is refused without licence acceptance; a file with a wrong SHA-256 is not installed; folder names carry the revision; the Settings list shows both entries; the licence dialog shows the MIT text with "Copyright (c) 2022 bilibili".
+- **Tests**: Unit (hash mismatch uses a local fixture, no download), bridge id-list, widget.
+
+### T-14.C2 Real-CUGAN run path
+- **Needs**: T-14.S4, T-14.S6, T-14.C1
+- **Do**: Descriptor: input 0 float 0 to 1, scalar `alpha` bound by name, output `u8`, scales 2 and 4, overlap 18 px or more per side, tile 512 (2x) and 384 (4x), no pad multiple. Wire `strength` to `alpha`.
+- **Accept**:
+  - With `BEDABELIZER_TEST_MODELS` and the component installed: a 64 × 64 test pattern at 2x gives 128 × 128, and a 300 × 200 picture tiled with 128-pixel tiles differs from the single-pass result by a mean absolute difference under a threshold fixed in the test (measured in the PR, with the seam row compared separately).
+  - `strength` 0 and 1.5 both run and give different outputs.
+  - Cancel during a tiled run returns within one tile.
+- **Tests**: Opt-in model test in a new file; unit tests for descriptor binding.
+
+### T-14.C3 Real-CUGAN quality check and demo
+- **Needs**: T-14.C2
+- **Do**: Run three anime pictures (small, compressed, line art) with 2x and 4x; record time and peak memory with the app's runtime; add one example stack `examples/realcugan-2x.bdstack` that needs only ONNX Runtime and this model and writes outside source folders.
+- **Accept**: The PR shows the before and after pictures only if they look right (otherwise the failure is written down); the example stack checks without alerts when the components are installed and with the "needs image restoration" alert when not.
+- **Tests**: Stack-check test in a new file.
+
+### Real-ESRGAN (photos and general) — build second
+
+### T-14.R1 Components: Real-ESRGAN x4plus (x2plus optional)
+- **Needs**: T-14.S2, decision 1; serialise after C1 (`components.rs`)
+- **Do**: Add `realesrgan_x4` (SceneWorks rev `09f741ba…`, 67,051,616 bytes, SHA-256 `5c586662…c033`), optionally `realesrgan_x2` (67,073,434 bytes, SHA-256 `7115ba92…002c`). Licence file `realesrgan.txt` with BSD-3-Clause text and copyright from a pinned upstream commit.
+- **Accept**: Same install and licence checks as C1; the 4x entry states the size (67 MB) and that it is slow on large pictures.
+- **Tests**: As C1.
+
+### T-14.R2 Real-ESRGAN run path
+- **Needs**: T-14.S4, T-14.S6, T-14.R1
+- **Do**: Descriptor: input `input` float 0 to 1, output float clamped to 0 to 1, batch fixed at 1, scale 4 (2 with x2plus), overlap 16 px, tile 256 (reduce under 12 GB of memory).
+- **Accept**: Tiled output of a 300 × 200 picture matches the single-pass output within a threshold fixed in the test; peak memory on a 1600 × 1200 input at tile 256 stays under the number written in the PR; the progress line shows tile counts.
+- **Tests**: Opt-in model test in a new file.
+
+### T-14.R3 Real-ESRGAN quality check
+- **Needs**: T-14.R2
+- **Do**: Three photographs (noisy, JPEG-compressed, clean) at 4x; record time and memory; decide the default tile size from the measurements.
+- **Accept**: Results and timings in the PR; `auto` order (5.6) confirmed or changed with evidence.
+- **Tests**: None beyond the recorded run.
+
+### APISR — later, after decision 2
+
+### T-14.A1 Components: APISR 2x RRDB
+- **Needs**: decision 2, T-14.S2; serialise after R1
+- **Do**: Add `apisr_rrdb_2x` (Xenova rev `6361f817…`, `onnx/model.onnx` 17,963,855 bytes, SHA-256 `c0c1bd34…3a24`). `engine/core/licenses/apisr.txt` with GPL-3.0 text and the README's "academic use only" paragraph verbatim. The `describe()` text states the GPL terms and that Auto never uses it.
+- **Accept**: The prompt shows both texts; `auto` never picks it (test); install and hash checks as C1.
+- **Tests**: As C1.
+
+### T-14.A2 APISR run path
+- **Needs**: T-14.S4, T-14.S6, T-14.A1
+- **Do**: Descriptor: input `pixel_values` float, output float clamped, pad every tile to a multiple of 4 (the export fails on odd sizes), scale 2, overlap 16 px, tile 384.
+- **Accept**: An odd-sized input (131 × 97) works through the tiler; tiled output matches single pass within a fixed threshold; the 4x GRL file is not offered.
+- **Tests**: Opt-in model test in a new file; unit test that the padding multiple is applied.
+
+### SwinIR / Swin2SR — later
+
+### T-14.W1 Components and run path for one SwinIR-family model
+- **Needs**: T-14.R3 (to compare), decision 1
+- **Do**: Pick one: SwinIR real-SR x4 (`rocca` rev `63b54415…`, 61,316,800 bytes, SHA-256 `50a7b6fc…ea09f`) or Swin2SR compressed x4 (`Xenova` rev `7d3f2242…`, 55,046,351 bytes, SHA-256 `2038700d…e02f7`, pad multiple 8). Apache-2.0 text in `swinir.txt` (or `swin2sr.txt`).
+- **Accept**: As R1 and R2, plus a recorded comparison against Real-ESRGAN on a JPEG-heavy picture; if it is not better or not faster on the same picture, do not ship it.
+- **Tests**: As R2.
+
+### T-14.W2 Optional: realesr-animevideov3
+- **Needs**: T-14.S4, T-14.S6
+- **Do**: Inspect and measure the 256 × 256 fixed-shape export (2,494,775 bytes), which needs fixed-size tiles. Ship only if it is clearly faster than Real-CUGAN on video frames.
+- **Accept**: Measurements in the PR; decision recorded.
+- **Tests**: As R2.
+
+### Not planned
+APISR 4x GRL and DAT (plan 3.3, 3.5). Revisit only with an owner-hosted export and a measured reason.
 
 ## Release gates
 
