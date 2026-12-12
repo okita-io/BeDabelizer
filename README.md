@@ -234,7 +234,9 @@ The same panel lists the optional components the app can download, each with its
 
 Components are kept in `~/Library/Application Support/BeDabelizer/components` on macOS, `%LOCALAPPDATA%\BeDabelizer\components` on Windows and `~/.local/share/bedabelizer/components` on Linux, or in `BEDABELIZER_COMPONENTS` when it is set. Downloads use the system `curl`. They keep running when Settings is closed.
 
-**Use the Neural Engine (Core ML)** lets ONNX Runtime use Core ML on macOS. It is off by default: the CPU path always works, and Core ML compiles the model the first time, which can take a long while.
+**Use the Neural Engine (Core ML)** lets ONNX Runtime use Core ML on macOS. It is off by default: the CPU path always works, and Core ML compiles the model while it loads, which can take a long while.
+
+While an AI line loads or runs, a line under the progress bar names the stage and the time since it began (the same line is added to the batch count during a run): "Loading ONNX Runtime", "Reading the model (224 MB)", "Compiling the model for Core ML (224 MB)" or "Running the model". The engine reports it through the `model_status` call, which does not wait for the session. The Core ML compile is **not cached**: the engine picks the device automatically, which leaves ONNX Runtime's Core ML cache folder unset, so the model compiles again each time it is loaded (a minute after the last use, or on the next run of the program). After three minutes in the compile the line suggests turning Core ML off. On the machine this was tested on, the Core ML compile of BiRefNet Lite had not finished after almost 8 minutes (it was stopped then), so treat Core ML as experimental.
 
 ffmpeg, ImageMagick and OpenCV are listed with their licenses but cannot be downloaded yet. The ffmpeg and ImageMagick operations are not built, and OpenCV is compiled into the engine rather than loaded at run time.
 

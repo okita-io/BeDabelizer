@@ -8,6 +8,7 @@ import 'package:bedabelizer/compare.dart';
 import 'package:bedabelizer/engine.dart';
 import 'package:bedabelizer/eyedropper.dart';
 import 'package:bedabelizer/marks.dart';
+import 'package:bedabelizer/model_status.dart';
 import 'package:bedabelizer/preview_backdrop.dart';
 import 'package:bedabelizer/settings_panel.dart';
 import 'package:bedabelizer/video_bar.dart';
@@ -122,10 +123,19 @@ class _HomePageState extends State<HomePage> {
   String? _batchProgress;
   Timer? _progressTimer;
 
+  /// What the AI model is doing (stage and time), shown while the window is busy. Polled
+  /// without the session lock, so it also answers while a load holds the model.
+  String? _modelLine;
+  Timer? _modelTimer;
+
   @override
   void initState() {
     super.initState();
     _refresh();
+    _modelTimer = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => unawaited(_pollModel()),
+    );
     if (Platform.environment['BEDABELIZER_CONTROL'] == '1') {
       unawaited(_setAgentControl(true));
     }
@@ -1163,6 +1173,7 @@ class _HomePageState extends State<HomePage> {
     _view.dispose();
     _focus.dispose();
     _progressTimer?.cancel();
+    _modelTimer?.cancel();
     super.dispose();
   }
 
@@ -1180,6 +1191,24 @@ class _HomePageState extends State<HomePage> {
       );
     } catch (_) {
       // A missed poll only delays the counter.
+    }
+  }
+
+  Future<void> _pollModel() async {
+    if (!_busy) {
+      if (_modelLine != null && mounted) {
+        setState(() => _modelLine = null);
+      }
+      return;
+    }
+    try {
+      final response = await widget.engine.call({'op': 'model_status'});
+      final line = modelStatusLine(response['model']);
+      if (mounted && _busy && line != _modelLine) {
+        setState(() => _modelLine = line);
+      }
+    } catch (_) {
+      // A missed poll only delays the line.
     }
   }
 
@@ -3186,6 +3215,17 @@ class _HomePageState extends State<HomePage> {
               ),
           ],
           if (_busy) const LinearProgressIndicator(),
+          if (_busy && _modelLine != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+              child: Text(
+                _modelLine!,
+                key: const Key('model-status'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
         ],
       ),
     );
@@ -3313,7 +3353,8 @@ class _HomePageState extends State<HomePage> {
 
   String? _status(String? block) {
     if (_batchRunning) {
-      return _batchProgress;
+      final model = _modelLine;
+      return model == null ? _batchProgress : '$_batchProgress · $model';
     }
     if (block != null) {
       return block;
