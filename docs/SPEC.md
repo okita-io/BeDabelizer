@@ -282,6 +282,7 @@ These rules fix behavior that is easy to get wrong. Each has a matching test in 
 | Delete selected | Alpha becomes `alpha × (1 − mask/255)`. |
 | Fill selected | Result = lerp(original, fill, mask/255). |
 | Flatten alpha | Composites onto the given color in sRGB. |
+| Background to alpha | Colour unmixing against a known background B: alpha is the smallest a with F = (P - (1-a)B)/a inside [0,1] in every channel, softened by the softness setting. Existing alpha is multiplied. Protect subject forces alpha 1 where the subject mask is at least 0.9. |
 | Set name number | Padding pads with zeros on the left. Numbers wider than the padding are not truncated. |
 | Skip if | Evaluated at its position, ends the run for that file. Lines after it do not run. |
 | Reduce colors | Output has at most N distinct colors. Dither off yields no dithering noise. |

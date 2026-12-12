@@ -345,6 +345,25 @@ impl Stack {
                     format!("{} needs {}", spec.name, backend_name(spec.backend)),
                 ));
             }
+            if spec.id == "background_to_alpha"
+                && !backends.allows(crate::registry::Backend::Onnx)
+                && line
+                    .params
+                    .get("protect_subject")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false)
+            {
+                alerts.push(Alert::new(
+                    &line.id,
+                    index,
+                    ErrorCode::BackendMissing,
+                    format!(
+                        "{} (Protect subject) needs {}",
+                        spec.name,
+                        backend_name(crate::registry::Backend::Onnx)
+                    ),
+                ));
+            }
             if let Err(err) = validate_params(&spec.params, &line.params) {
                 alerts.push(Alert::new(&line.id, index, err.code, err.message));
             }
