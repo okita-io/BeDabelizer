@@ -748,7 +748,7 @@ Done: T-14.S1 to S9, C1, C2, C3 (quality check), R1, R2, R3 (partly, see below).
 
 **Owner decisions applied** (these override the plan's recommendations):
 
-1. ONNX files come from third-party Hugging Face repositories pinned by revision and SHA-256, listed in `engine/core/models.json`.
+1. ONNX files come from third-party Hugging Face repositories pinned by revision and SHA-256, listed in `engine/core/models.json`. Exception, by the conductor's later rule (no pin from a repository without a licence): `Hoshino-Yumetsuki/Real-CUGAN-ONNX` has no licence, so Real-CUGAN is exported by `tools/export_realcugan.py` from bilibili's MIT code and release weights. `tools/check_realcugan_export.py` shows the export matches the Hoshino file exactly (max difference 0 levels, 2x and 4x, alpha 0, 1, 1.5, even and odd sizes) and upstream PyTorch within 1 level (rounding). The export is pinned by SHA-256 with an empty URL until it is hosted; Settings shows it as not downloadable.
 2. Category Filters, with the `auto_fix_high` icon for this operation (`app/lib/category_style.dart`).
 3. No fixed 100 MP cap. `tiles.rs` derives the limit from the memory available at run time, the scale and the tile size, and refuses an over-limit job with `E_TOO_LARGE` and a message naming the sizes. Settings explains it and shows the current limits.
 4. Proxy previews are a plain Lanczos resize (the line says so with a chip); video scrubbing shows only the raw frame and the model starts after the settle delay, using the PR #15 machinery (`onnx_restore` is a slow backend).

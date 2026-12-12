@@ -21,4 +21,4 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Source of this text: bilibili/ailab at commit 680c4a26444f0ff2c7c6bae3b0712f3b478c8184 (Real-CUGAN/LICENSE).
-The ONNX file is a third-party conversion (Hoshino-Yumetsuki/Real-CUGAN-ONNX, revision c582623) that states no licence of its own. The training data of the model is not disclosed by its authors.
+The ONNX file is exported by BeDabelizer's tools/export_realcugan.py from two sources under this licence: bilibili's upcunet_v3.py at that commit, and the weights in bilibili's own GitHub release "Real-CUGAN" (updated_weights.zip, SHA-256 99a8ce2e4a6ce0548668879f148b3db3e143201d3df42c825a4143490396da53). The export adds an enhancement-strength input and 8-bit output; the weights are unchanged. The authors do not disclose the training data.

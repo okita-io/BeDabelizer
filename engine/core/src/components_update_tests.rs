@@ -67,7 +67,7 @@ fn a_check_offers_updates_only_for_installed_components_with_a_different_version
     let nothing_installed = compare(&remote, &|_| None);
     assert!(nothing_installed.models.is_empty() && nothing_installed.onnxruntime.is_none());
     let old = compare(&remote, &|id| match id {
-        Id::RealCugan2x => Some("c582623".to_owned()),
+        Id::RealCugan2x => Some("b680c4a".to_owned()),
         Id::OnnxRuntime => Some("1.31.1".to_owned()),
         _ => None,
     });
@@ -186,7 +186,7 @@ fn an_update_installs_beside_the_old_version_then_switches() {
     assert!(status_json(&|_| None)["components"][4]["update"].is_null());
     // Removing it forgets the update, so a later Download is the build's pinned version.
     remove(Id::RealCugan2x).unwrap();
-    assert_eq!(Id::RealCugan2x.version(), "c582623");
+    assert_eq!(Id::RealCugan2x.version(), "b680c4a");
 }
 
 // curl reads `file://` paths with a leading slash; the Windows form differs.
@@ -215,7 +215,7 @@ fn an_update_with_a_wrong_checksum_leaves_the_old_version_working() {
     });
     let err = update(Id::RealCugan2x, &Install::default()).unwrap_err();
     assert!(err.message.contains("checksum"), "{}", err.message);
-    assert_eq!(Id::RealCugan2x.version(), "c582623");
+    assert_eq!(Id::RealCugan2x.version(), "b680c4a");
     assert!(
         installed(Id::RealCugan2x).is_some(),
         "old version still installed"

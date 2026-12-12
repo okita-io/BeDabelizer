@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "The model files the app offers, each pinned by revision and SHA-256. The app embeds this file as its default and fetches this path from the main branch when you press \"Check for models\" in Settings. Nothing is downloaded until you press Download or Update. Only https://huggingface.co/ URLs are accepted.",
+  "note": "The model files the app offers, each pinned by revision and SHA-256. The app embeds this file as its default and fetches this path from the main branch when you press \"Check for models\" in Settings. Nothing is downloaded until you press Download or Update. Only https://huggingface.co/ URLs are accepted. An entry with an empty url is pinned by checksum but not hosted yet; Settings shows it as not downloadable.",
   "models": {
     "birefnet_lite": {
       "version": "de15b22",
@@ -21,16 +21,18 @@
       "size": 431727379
     },
     "realcugan_2x": {
-      "version": "c582623",
-      "url": "https://huggingface.co/Hoshino-Yumetsuki/Real-CUGAN-ONNX/resolve/c582623ea970dffed0c0afaf971ab43bb3356604/weights_v3/up2x-latest-conservative.onnx",
-      "sha256": "9b8a3f012147419f5fc85171d9576529d22cd16481ac7c10543976e0490767fc",
-      "size": 5167295
+      "version": "b680c4a",
+      "url": "",
+      "sha256": "cef877302f2a2e48ca6b5503fe59582b78758a060114363728f35aec57b42dab",
+      "size": 5167060,
+      "source": "tools/export_realcugan.py from bilibili/ailab 680c4a2 (MIT) and the Real-CUGAN release updated_weights.zip"
     },
     "realcugan_4x": {
-      "version": "c582623",
-      "url": "https://huggingface.co/Hoshino-Yumetsuki/Real-CUGAN-ONNX/resolve/c582623ea970dffed0c0afaf971ab43bb3356604/weights_v3/up4x-latest-conservative.onnx",
-      "sha256": "0a475c58fe7107c792f51a4ccf7c4a9a662bd7854dbba493d8f8220d7df3b5d7",
-      "size": 5657846
+      "version": "b680c4a",
+      "url": "",
+      "sha256": "8897967dc8e03353fae3bd41be7b254e9173d170360faece3156051e5d910520",
+      "size": 5658183,
+      "source": "tools/export_realcugan.py from bilibili/ailab 680c4a2 (MIT) and the Real-CUGAN release updated_weights.zip"
     },
     "realesrgan_x4": {
       "version": "09f741b",

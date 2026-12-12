@@ -68,13 +68,13 @@ fn the_restoration_models_are_components_with_pinned_sizes_and_licences() {
     for (id, bytes, license, text) in [
         (
             "realcugan_2x",
-            5_167_295_u64,
+            5_167_060_u64,
             "MIT",
             "Copyright (c) 2022 bilibili",
         ),
         (
             "realcugan_4x",
-            5_657_846,
+            5_658_183,
             "MIT",
             "Permission is hereby granted",
         ),
@@ -94,16 +94,31 @@ fn the_restoration_models_are_components_with_pinned_sizes_and_licences() {
             entry["license_text"].as_str().unwrap().contains(text),
             "{id}"
         );
-        assert!(
-            entry["source"]
-                .as_str()
-                .unwrap()
-                .starts_with("https://huggingface.co/"),
-            "{id}"
-        );
+        let source = entry["source"].as_str().unwrap();
+        if id.starts_with("realcugan") {
+            // Exported from bilibili's licensed sources; pinned by checksum, not hosted yet,
+            // so the panel shows why it cannot be downloaded and never fetches the unlicensed
+            // conversion.
+            assert_eq!(source, "", "{id}");
+            assert!(
+                entry["unavailable"]
+                    .as_str()
+                    .unwrap()
+                    .contains("not published")
+            );
+            assert!(
+                !text.is_empty()
+                    && entry["license_text"]
+                        .as_str()
+                        .unwrap()
+                        .contains("updated_weights.zip")
+            );
+        } else {
+            assert!(source.starts_with("https://huggingface.co/"), "{id}");
+        }
     }
     // Folder names carry the pinned revision.
-    assert_eq!(Id::RealCugan2x.version(), "c582623");
+    assert_eq!(Id::RealCugan2x.version(), "b680c4a");
     assert_eq!(Id::RealEsrganX4.version(), "09f741b");
 }
 

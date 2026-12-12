@@ -352,6 +352,10 @@ impl Id {
         match self {
             Self::OnnxRuntime => ort_library(ORT_VERSION).err(),
             Self::Ffmpeg => ffmpeg_build().err(),
+            // A pin with no URL: the file is exported and checksummed but not hosted yet.
+            _ if self.model().is_some_and(|pin| pin.url.is_empty()) => Some(
+                "This model's licensed ONNX export is not published yet, so it cannot be downloaded from here. Put the file exported with tools/export_realcugan.py in the component folder by hand to use it.",
+            ),
             _ => None,
         }
     }
@@ -397,7 +401,7 @@ impl Id {
             Self::RealCugan2x => json!({
                 "name": "Real-CUGAN 2x",
                 "group": RESTORATION_GROUP,
-                "description": "Anime upscaler that also removes noise and compression artefacts, doubling the size. Anime and line art only. Small (5 MB) and fast. The file is a third-party conversion of bilibili's Real-CUGAN weights (conservative variant).",
+                "description": "Anime upscaler that also removes noise and compression artefacts, doubling the size. Anime and line art only. Small (5 MB) and fast. The file is exported from bilibili's own MIT-licensed code and weights (conservative variant) with tools/export_realcugan.py.",
                 "license": "MIT",
                 "license_text": REALCUGAN_LICENSE,
                 "license_url": "https://github.com/bilibili/ailab/blob/main/Real-CUGAN/LICENSE",
@@ -485,7 +489,7 @@ pub fn manifest(text: &str) -> Result<Manifest> {
         let sha_ok = pin.sha256.len() == 64 && pin.sha256.chars().all(|c| c.is_ascii_hexdigit());
         if !version_ok
             || !sha_ok
-            || !pin.url.starts_with("https://huggingface.co/")
+            || !(pin.url.is_empty() || pin.url.starts_with("https://huggingface.co/"))
             || pin.size == 0
             || pin.size > 4_000_000_000
         {
@@ -917,6 +921,7 @@ fn compare(remote: &Manifest, installed_version: &dyn Fn(Id) -> Option<String>) 
         let Ok(id) = Id::parse(name) else { continue };
         if let Some(have) = installed_version(id)
             && have != pin.version
+            && !pin.url.is_empty()
         {
             models.push((name.clone(), pin.clone()));
         }
@@ -1115,6 +1120,12 @@ fn make_executable(path: &Path) -> Result<()> {
 }
 
 fn install_model(id: Id, pin: &ModelPin, staging: &Path, progress: &Install) -> Result<()> {
+    if pin.url.is_empty() {
+        return Err(EngineError::new(
+            ErrorCode::Setup,
+            format!("{} has no published download yet", id.as_str()),
+        ));
+    }
     let path = staging.join("model.onnx");
     curl_to_file(&pin.url, None, &path, progress, 0)?;
     progress.cancel.check()?;

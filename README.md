@@ -71,14 +71,14 @@ Where BEN3 is worse or merely different: it covers 2 to 7 % less of the picture,
 
 ## Example: upscaling anime art with Real-CUGAN
 
-`examples/realcugan-2x.bdstack` doubles a picture with Real-CUGAN 2x and saves it as PNG. It needs only ONNX Runtime and the Real-CUGAN 2x model (Settings, Components). Without them, `check` reports "Restore / upscale (AI) needs image restoration (download a model in Settings, Components)".
+`examples/realcugan-2x.bdstack` doubles a picture with Real-CUGAN 2x and saves it as PNG. It needs only ONNX Runtime and the Real-CUGAN 2x model (exported with `tools/export_realcugan.py` until the file is hosted, see the components table). Without them, `check` reports "Restore / upscale (AI) needs image restoration (download a model in Settings, Components)".
 
 ```
 bedabelizer check --stack examples/realcugan-2x.bdstack
 bedabelizer run --stack examples/realcugan-2x.bdstack --in art/ --out art-2x/
 ```
 
-Measured on an Apple M4 (24 GB), CPU, ONNX Runtime 1.31.1, release build, one picture per run, about 5.7 GB of memory free at the time. Not a benchmark. "Peak" is the process's peak resident memory.
+Measured on an Apple M4 (24 GB), CPU, ONNX Runtime 1.31.1, release build (the Real-CUGAN rows with the earlier third-party file, whose outputs are identical to the export), one picture per run, about 5.7 GB of memory free at the time. Not a benchmark. "Peak" is the process's peak resident memory.
 
 | Picture | Model | Result | Time | Peak |
 | --- | --- | --- | --- | --- |
@@ -285,8 +285,8 @@ The same panel lists the optional components the app can download, each with its
 | BiRefNet Lite | MIT | 224 MB | Faster, lighter background-removal model. |
 | BiRefNet | MIT | 973 MB | The model the [Hugging Face demo](https://huggingface.co/spaces/hf-applications/background-removal) uses. |
 | BEN3 | MIT + Meta DINOv3 License | 432 MB | Prama's BEN3 mask generator (`ben3.onnx`, pinned revision `65375e5`), chosen with the Model setting; Auto never picks it. Only the open mask generator, not Prama's commercial refinement network. The weights contain Meta's DINOv3 encoder, so [Meta's DINOv3 License](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md) applies and is shown before the download: no military, weapons, nuclear or espionage use, no reverse engineering, the licence ends if you sue Meta over it, and anyone you pass the model to gets the same licence. The BEN3 repositories ship no LICENSE file, only the model card's statement "MIT, subject to applicable third-party licensing terms". |
-| Real-CUGAN 2x | MIT | 5 MB | Anime and line-art upscaler (conservative variant, `up2x-latest-conservative.onnx`). The file is a third-party conversion by `Hoshino-Yumetsuki/Real-CUGAN-ONNX`, pinned at revision `c582623`, that states no licence of its own; the licence shown is bilibili's, from the upstream repository at a pinned commit. The training data is not disclosed. |
-| Real-CUGAN 4x | MIT | 6 MB | The same at four times the size. |
+| Real-CUGAN 2x | MIT | 5 MB (not downloadable yet) | Anime and line-art upscaler (conservative variant). Exported by [`tools/export_realcugan.py`](tools/export_realcugan.py) from bilibili's own MIT-licensed `upcunet_v3.py` (commit `680c4a2`) and the weights in bilibili's GitHub release `Real-CUGAN` (`updated_weights.zip`). The only ONNX conversion on Hugging Face (`Hoshino-Yumetsuki/Real-CUGAN-ONNX`) states no licence, so the app does not use it; the export gives identical outputs. The file is pinned by SHA-256 in `engine/core/models.json` but not hosted yet, so Settings shows it as not downloadable. To use it now, run the script and put the file at `<components>/realcugan-2x-conservative-b680c4a/model.onnx`. |
+| Real-CUGAN 4x | MIT | 6 MB (not downloadable yet) | The same at four times the size (`realcugan-4x-conservative-b680c4a`). |
 | Real-ESRGAN x4plus | BSD-3-Clause | 67 MB | Photographs and general pictures at 4x. `SceneWorks/real-esrgan-onnx` at revision `09f741b`, an export of the official weights. Separate terms for the weights were not found and the training data was not checked. |
 
 Components are kept in `~/Library/Application Support/BeDabelizer/components` on macOS, `%LOCALAPPDATA%\BeDabelizer\components` on Windows and `~/.local/share/bedabelizer/components` on Linux, or in `BEDABELIZER_COMPONENTS` when it is set. Downloads use the system `curl`. They keep running when Settings is closed.
