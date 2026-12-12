@@ -31,6 +31,7 @@ const ORT_PACKAGE: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.o
 
 const ORT_LICENSE: &str = include_str!("../licenses/onnxruntime.txt");
 const BIREFNET_LICENSE: &str = include_str!("../licenses/birefnet.txt");
+const BEN3_LICENSE: &str = include_str!("../licenses/ben3.txt");
 const FFMPEG_LICENSE: &str = include_str!("../licenses/ffmpeg-lgpl-2.1.txt");
 
 /// LGPL static ffmpeg 7.1.1 for Apple silicon, published with its checksum.
@@ -116,14 +117,16 @@ pub enum Id {
     OnnxRuntime,
     BiRefNetLite,
     BiRefNet,
+    Ben3,
     Ffmpeg,
 }
 
 impl Id {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::OnnxRuntime,
         Self::BiRefNetLite,
         Self::BiRefNet,
+        Self::Ben3,
         Self::Ffmpeg,
     ];
 
@@ -133,6 +136,7 @@ impl Id {
             Self::OnnxRuntime => "onnxruntime",
             Self::BiRefNetLite => "birefnet_lite",
             Self::BiRefNet => "birefnet",
+            Self::Ben3 => "ben3",
             Self::Ffmpeg => "ffmpeg",
         }
     }
@@ -154,6 +158,7 @@ impl Id {
             Self::OnnxRuntime => format!("onnxruntime-{ORT_VERSION}"),
             Self::BiRefNetLite => "birefnet-lite-de15b22".to_owned(),
             Self::BiRefNet => "birefnet-534d3c8".to_owned(),
+            Self::Ben3 => "ben3-65375e5".to_owned(),
             Self::Ffmpeg => "ffmpeg-7.1.1".to_owned(),
         }
     }
@@ -162,7 +167,7 @@ impl Id {
     fn main_file(self) -> Option<&'static str> {
         match self {
             Self::OnnxRuntime => ort_library().ok().map(|file| file.file),
-            Self::BiRefNetLite | Self::BiRefNet => Some("model.onnx"),
+            Self::BiRefNetLite | Self::BiRefNet | Self::Ben3 => Some("model.onnx"),
             Self::Ffmpeg => Some(if cfg!(windows) {
                 "ffmpeg.exe"
             } else {
@@ -183,6 +188,11 @@ impl Id {
                 url: "https://huggingface.co/onnx-community/BiRefNet-ONNX/resolve/534d3c82d3bb8b2f0867db6dfbc3a525b8e42f67/onnx/model.onnx",
                 sha256: "58f621f00f5d756097615970a88a791584600dcf7c45b18a0a6267535a1ebd3c",
                 size: 972_666_916,
+            }),
+            Self::Ben3 => Some(ModelFile {
+                url: "https://huggingface.co/PramaLLC/BEN3/resolve/65375e59851e9ce58ca5033bfa44f4ff75aa00d5/ben3.onnx",
+                sha256: "a8aee342cb7742e95cf1a3251201608e0978701c6ddc39598ca1b6fce7ccd4f3",
+                size: 431_727_379,
             }),
         }
     }
@@ -244,6 +254,15 @@ impl Id {
                 "license": "MIT",
                 "license_text": BIREFNET_LICENSE,
                 "license_url": "https://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE",
+                "source": self.model().map(|model| model.url),
+            }),
+            Self::Ben3 => json!({
+                "name": "BEN3",
+                "group": "Background removal",
+                "description": "Prama's BEN3 mask generator (the open part of BEN3; the commercial refinement network is not included). Pick it with the Model setting; Auto never uses it. It contains Meta's DINOv3 encoder, so Meta's DINOv3 licence applies as well: no military, weapons, nuclear or espionage use, no reverse engineering, and a licence that ends if you sue Meta over it.",
+                "license": "MIT + DINOv3",
+                "license_text": BEN3_LICENSE,
+                "license_url": "https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md",
                 "source": self.model().map(|model| model.url),
             }),
             Self::Ffmpeg => json!({
@@ -487,7 +506,7 @@ pub fn install(id: Id, accept_license: bool, progress: &Install) -> Result<()> {
     let result = match id {
         Id::OnnxRuntime => install_ort(&staging, progress),
         Id::Ffmpeg => install_ffmpeg(&staging, progress),
-        Id::BiRefNetLite | Id::BiRefNet => install_model(id, &staging, progress),
+        Id::BiRefNetLite | Id::BiRefNet | Id::Ben3 => install_model(id, &staging, progress),
     };
     if let Err(err) = result {
         let _ = std::fs::remove_dir_all(&staging);
@@ -947,7 +966,8 @@ mod tests {
             let text = entry["license_text"].as_str().unwrap();
             assert!(
                 text.starts_with("MIT License")
-                    || text.contains("GNU LESSER GENERAL PUBLIC LICENSE"),
+                    || text.contains("GNU LESSER GENERAL PUBLIC LICENSE")
+                    || text.contains("DINOv3 License"),
                 "{id:?}"
             );
             assert_eq!(Id::parse(id.as_str()).unwrap(), id);

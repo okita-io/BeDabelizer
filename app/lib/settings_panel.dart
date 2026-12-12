@@ -218,10 +218,16 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
-              TextButton(
-                key: Key('license-$id'),
-                onPressed: () => _showLicense(component, asking: false),
-                child: Text('${component['license']} license'),
+              Flexible(
+                child: TextButton(
+                  key: Key('license-$id'),
+                  onPressed: () => _showLicense(component, asking: false),
+                  child: Text(
+                    '${component['license']} license',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ),
               const SizedBox(width: 8),
               action,
@@ -421,7 +427,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                       ),
                       Text(
                         'Adds Select subject (AI) and Remove background (AI) to the Selection group. They run on this computer and need ONNX Runtime and at least one model.'
-                        '${memory == null ? '' : ' This computer has ${(memory / (1 << 30)).round()} GB of memory; Auto uses BiRefNet from 16 GB and BiRefNet Lite below that.'}',
+                        '${memory == null ? '' : ' This computer has ${(memory / (1 << 30)).round()} GB of memory; Auto uses BiRefNet from 16 GB and BiRefNet Lite below that, and never BEN3.'}',
                         style: theme.textTheme.bodySmall,
                       ),
                       for (final component in _list(

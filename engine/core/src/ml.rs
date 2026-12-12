@@ -42,13 +42,15 @@ const IDLE: Duration = Duration::from_secs(60);
 pub fn ready() -> bool {
     components::installed(Id::OnnxRuntime).is_some()
         && (components::installed(Id::BiRefNetLite).is_some()
-            || components::installed(Id::BiRefNet).is_some())
+            || components::installed(Id::BiRefNet).is_some()
+            || components::installed(Id::Ben3).is_some())
 }
 
-/// The model file for a "model" setting: `auto`, `lite` or `full`.
+/// The model file for a "model" setting: `auto`, `lite`, `full` or `ben3`. Auto never picks BEN3.
 pub fn pick_model(choice: &str) -> Result<PathBuf> {
     let lite = components::installed(Id::BiRefNetLite);
     let full = components::installed(Id::BiRefNet);
+    let ben3 = components::installed(Id::Ben3);
     let missing = |name: &str| {
         EngineError::new(
             ErrorCode::BackendMissing,
@@ -58,6 +60,7 @@ pub fn pick_model(choice: &str) -> Result<PathBuf> {
     match choice {
         "lite" => lite.ok_or_else(|| missing("BiRefNet Lite")),
         "full" => full.ok_or_else(|| missing("BiRefNet")),
+        "ben3" => ben3.ok_or_else(|| missing("BEN3")),
         _ => {
             let roomy = components::memory_bytes().is_some_and(|bytes| bytes >= FULL_MODEL_MEMORY);
             match (full, lite) {
@@ -242,13 +245,25 @@ pub fn subject_mask(image: &Image, model: &Path) -> Result<Mask> {
             .collect(),
     )
     .ok_or_else(|| failed("image buffer"))?;
-    let input = image::imageops::resize(&rgb, SIDE, SIDE, FilterType::Triangle);
+    // BEN3's graph normalises inside and takes plain [0, 1] pixels, resized with Lanczos
+    // as in its reference code. BiRefNet takes ImageNet-normalised pixels.
+    let ben3 = components::installed(Id::Ben3).is_some_and(|path| path == model);
+    let filter = if ben3 {
+        FilterType::Lanczos3
+    } else {
+        FilterType::Triangle
+    };
+    let input = image::imageops::resize(&rgb, SIDE, SIDE, filter);
     let plane = (SIDE * SIDE) as usize;
     let mut data = vec![0f32; 3 * plane];
     for (index, pixel) in input.pixels().enumerate() {
         for channel in 0..3 {
-            data[channel * plane + index] =
-                (f32::from(pixel.0[channel]) / 255.0 - MEAN[channel]) / STD[channel];
+            let value = f32::from(pixel.0[channel]) / 255.0;
+            data[channel * plane + index] = if ben3 {
+                value
+            } else {
+                (value - MEAN[channel]) / STD[channel]
+            };
         }
     }
 
@@ -295,28 +310,59 @@ pub fn subject_mask(image: &Image, model: &Path) -> Result<Mask> {
     let shape = [1usize, 3, SIDE as usize, SIDE as usize];
     let tensor = TensorRef::from_array_view((shape, &*data)).map_err(failed)?;
     let outputs = loaded.session.run(ort::inputs![tensor]).map_err(failed)?;
-    let last = outputs
-        .len()
-        .checked_sub(1)
-        .ok_or_else(|| failed("no output"))?;
-    let (_, logits) = outputs[last].try_extract_tensor::<f32>().map_err(failed)?;
-    if logits.len() != plane {
-        return Err(failed(format!(
-            "expected a {SIDE} × {SIDE} mask, got {} values",
-            logits.len()
-        )));
-    }
-    let small = GrayImage::from_raw(
-        SIDE,
-        SIDE,
-        logits.iter().map(|&logit| sigmoid_byte(logit)).collect(),
-    )
-    .ok_or_else(|| failed("mask buffer"))?;
+    let bytes: Vec<u8> = if ben3 {
+        ben3_mask_bytes(&outputs, plane)?
+    } else {
+        let last = outputs
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| failed("no output"))?;
+        let (_, logits) = outputs[last].try_extract_tensor::<f32>().map_err(failed)?;
+        if logits.len() != plane {
+            return Err(failed(format!(
+                "expected a {SIDE} × {SIDE} mask, got {} values",
+                logits.len()
+            )));
+        }
+        logits.iter().map(|&logit| sigmoid_byte(logit)).collect()
+    };
+    let small = GrayImage::from_raw(SIDE, SIDE, bytes).ok_or_else(|| failed("mask buffer"))?;
     drop(outputs);
     loaded.used = Instant::now();
     drop(guard);
     let full = image::imageops::resize(&small, width, height, FilterType::Triangle);
     Mask::new(width, height, full.into_raw())
+}
+
+/// BEN3 returns three candidate masks (already probabilities, `masks` [1, 3, H, W]) and
+/// a ranking score for each (`scores` [1, 3]); the best-ranked candidate is the mask.
+fn ben3_mask_bytes(outputs: &ort::session::SessionOutputs<'_>, plane: usize) -> Result<Vec<u8>> {
+    let (_, masks) = outputs["masks"]
+        .try_extract_tensor::<f32>()
+        .map_err(failed)?;
+    let (_, scores) = outputs["scores"]
+        .try_extract_tensor::<f32>()
+        .map_err(failed)?;
+    if masks.len() != 3 * plane || scores.len() != 3 {
+        return Err(failed(format!(
+            "expected 3 masks of {SIDE} × {SIDE}, got {} values and {} scores",
+            masks.len(),
+            scores.len()
+        )));
+    }
+    Ok(ben3_pick(masks, scores, plane))
+}
+
+fn ben3_pick(masks: &[f32], scores: &[f32], plane: usize) -> Vec<u8> {
+    let best = scores
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .map_or(0, |(index, _)| index);
+    masks[best * plane..(best + 1) * plane]
+        .iter()
+        .map(|&p| (p * 255.0).round().clamp(0.0, 255.0) as u8)
+        .collect()
 }
 
 fn sigmoid_byte(logit: f32) -> u8 {
@@ -337,6 +383,17 @@ mod tests {
         assert_eq!(sigmoid_byte(0.0), 128);
         assert_eq!(sigmoid_byte(30.0), 255);
         assert_eq!(sigmoid_byte(f32::NAN), 0);
+    }
+
+    #[test]
+    fn ben3_takes_the_best_ranked_mask() {
+        let plane = 4;
+        let masks = [0.0, 0.0, 0.0, 0.0, 1.0, 0.5, 0.0, 1.0, 0.2, 0.2, 0.2, 0.2];
+        assert_eq!(
+            ben3_pick(&masks, &[0.1, 2.0, -1.0], plane),
+            [255, 128, 0, 255]
+        );
+        assert_eq!(ben3_pick(&masks, &[-5.0, -6.0, -4.0], plane), [51; 4]);
     }
 
     /// Runs the real model when `BEDABELIZER_TEST_MODELS` is set and the components are
@@ -361,6 +418,42 @@ mod tests {
         }
         let image = Image::from_rgba8(w, h, pixels).unwrap();
         let model = pick_model("lite").unwrap();
+        let started = Instant::now();
+        let mask = subject_mask(&image, &model).unwrap();
+        eprintln!("inference took {:?}", started.elapsed());
+        let at = |x: u32, y: u32| mask.data[(y * w + x) as usize];
+        assert!(at(160, 120) > 200, "center {}", at(160, 120));
+        assert!(at(10, 10) < 50, "corner {}", at(10, 10));
+    }
+
+    /// Runs the real BEN3 model when `BEDABELIZER_TEST_MODELS` is set and the components are
+    /// installed (it takes several seconds and gigabytes of memory).
+    #[test]
+    fn a_dark_square_on_white_is_the_subject_for_ben3() {
+        if std::env::var_os("BEDABELIZER_TEST_MODELS").is_none() || !ready() {
+            eprintln!("skipped: set BEDABELIZER_TEST_MODELS with the components installed");
+            return;
+        }
+        let (w, h) = (320u32, 240u32);
+        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let inside = (100..220).contains(&x) && (60..180).contains(&y);
+                pixels.extend(if inside {
+                    [30, 60, 160, 255]
+                } else {
+                    [245, 245, 245, 255]
+                });
+            }
+        }
+        let image = Image::from_rgba8(w, h, pixels).unwrap();
+        let model = match pick_model("ben3") {
+            Ok(model) => model,
+            Err(_) => {
+                eprintln!("skipped: BEN3 is not installed");
+                return;
+            }
+        };
         let started = Instant::now();
         let mask = subject_mask(&image, &model).unwrap();
         eprintln!("inference took {:?}", started.elapsed());

@@ -452,6 +452,7 @@ All of these accept the optional `Mask` input and pass the "no mask" and "half m
 - **Do**: A Settings panel lists optional components with license, size and Download or Remove. ONNX Runtime 1.31.1 (this platform's library, taken from Microsoft's NuGet package with HTTP ranges) and the BiRefNet Lite and BiRefNet ONNX models (pinned Hugging Face revisions). `select_subject` and `remove_background` (backend `onnx`) run BiRefNet at 1024 × 1024 and scale the mask back. `bedabelizer components` does the same from the command line.
 - **Accept**: Nothing downloads without license acceptance (tested in core, bridge and app). Every file matches its pinned SHA-256 or is not installed. A remote zip entry is found and inflated from ranges (tested on a built zip). Without the components the AI operations are hidden and alert. With them, a dark square on white is the subject (opt-in test, `BEDABELIZER_TEST_MODELS`), and a batch writes a cut-out PNG.
 - **Tests**: Unit and widget tests without downloads. Opt-in model test.
+- **Added**: BEN3 (`ben3.onnx`, Hugging Face revision 65375e5, SHA-256 a8aee342…, 431,727,379 bytes) as a third model choice `ben3` for Select subject and Remove background. Auto never picks it. The licence prompt shows BEN3's statement and Meta's DINOv3 License. The graph normalises inside; the engine feeds [0, 1] pixels, takes the best-ranked of three masks. Examples `ben3-cutout.bdstack` and `lite-cutout.bdstack`.
 
 ---
 
