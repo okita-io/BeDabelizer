@@ -69,6 +69,28 @@ Compared with BiRefNet Lite on the same five 1024 × 1024 pictures (CPU, one ima
 
 Where BEN3 is worse or merely different: it covers 2 to 7 % less of the picture, because it turns glows (the lantern's halo) into semi-transparent pixels where Lite keeps them opaque, which may not be what you want for light effects. It also leaves a faint dotted fringe on the pale wing edges. It is a 432 MB download with extra licence terms, it needs slightly more memory in a batch, and it resizes the picture to 1024 × 1024 without keeping its shape, as its reference code does. Prama's published benchmark numbers belong to the commercial network, which is not included here, so none are claimed. This comparison covers five pictures and shows no more than that.
 
+## Example: upscaling anime art with Real-CUGAN
+
+`examples/realcugan-2x.bdstack` doubles a picture with Real-CUGAN 2x and saves it as PNG. It needs only ONNX Runtime and the Real-CUGAN 2x model (Settings, Components). Without them, `check` reports "Restore / upscale (AI) needs image restoration (download a model in Settings, Components)".
+
+```
+bedabelizer check --stack examples/realcugan-2x.bdstack
+bedabelizer run --stack examples/realcugan-2x.bdstack --in art/ --out art-2x/
+```
+
+Measured on an Apple M4 (24 GB), CPU, ONNX Runtime 1.31.1, release build, one picture per run, about 5.7 GB of memory free at the time. Not a benchmark. "Peak" is the process's peak resident memory.
+
+| Picture | Model | Result | Time | Peak |
+| --- | --- | --- | --- | --- |
+| 208 × 304 anime figure | Real-CUGAN 2x | 416 × 608 | 0.4 s | 0.57 GB |
+| 832 × 1216 anime figure | Real-CUGAN 2x | 1664 × 2432 | 3.8 s | 1.79 GB |
+| 208 × 304 | Real-CUGAN 4x | 832 × 1216 | 0.5 s | 0.41 GB |
+| 832 × 1216 | Real-CUGAN 4x | 3328 × 4864 | 7.1 s | 0.88 GB |
+| 208 × 304 | Real-ESRGAN x4plus | 832 × 1216 | 5.4 s | 0.69 GB |
+| 832 × 1216 | Real-ESRGAN x4plus | 3328 × 4864 | 81 s | 1.17 GB |
+
+Looking at the 4x results for a JPEG-compressed (quality 25) 208 × 304 copy of the figure, cropped to the face: Real-CUGAN removes the blocking and gives clean, smooth edges and flat colours; Real-ESRGAN gives sharper, more painted detail but also smudges around the eyes. A bicubic resize is blurry and blocky. This is one picture judged by eye; no photograph was tested because the repository has none, so Real-ESRGAN's main use is not checked here.
+
 ## The stack
 
 The stack is an ordered list on the left of the window. One line is selected at a time and the preview follows it.
@@ -236,7 +258,7 @@ Two source files can map to one output name, for example `a.png` and `a.jpg` bot
 
 ## Backends
 
-Operations run on one of five backends. The function picks its backend, not the user.
+Operations run on one of six backends. The function picks its backend, not the user.
 
 | Backend | Availability | Used for |
 | --- | --- | --- |
@@ -244,7 +266,8 @@ Operations run on one of five backends. The function picks its backend, not the 
 | ImageMagick | optional, when `magick` is on `PATH` | operations the native engine does not cover (see the catalog) |
 | ffmpeg | optional, when `ffmpeg` is on `PATH` | extra input and output formats, video stills, LUTs, some filters |
 | OpenCV | optional, when the engine is built with `--features opencv` | ORB keypoints, feature matching, cascade face detection, inpainting, CLAHE, GrabCut |
-| ONNX Runtime | optional, downloaded from Settings with a BiRefNet model | Select subject (AI), Remove background (AI) |
+| ONNX Runtime | optional, downloaded from Settings with a BiRefNet or BEN3 model | Select subject (AI), Remove background (AI) |
+| ONNX Runtime (restoration) | optional, downloaded from Settings with a Real-CUGAN or Real-ESRGAN model | Restore / upscale (AI). A mask model alone does not make it available. |
 
 OpenCV is linked into the engine rather than called as a program, so it is chosen when the engine is built (see [Building with OpenCV](#building-with-opencv)). A build without it stays small and needs nothing extra; the Features group's native operations cover edges, thresholds, corners, lines, regions and template matching. The engine checks for the binaries once at startup. Operations whose backend is missing stay out of the `[+]` panel. A stack file that uses one shows that line with `⚠` ("needs ffmpeg") instead of failing to load. Nothing optional is ever required to open the app.
 
@@ -258,14 +281,19 @@ The same panel lists the optional components the app can download, each with its
 
 | Component | License | Download | Notes |
 | --- | --- | --- | --- |
-| ONNX Runtime 1.31.1 | MIT | 13 MB (45 MB installed) | Microsoft's engine for running AI models. Only this platform's library is taken from Microsoft's NuGet package. No Intel Mac build in this release. |
+| ONNX Runtime 1.31.1 (1.32 offered as an update) | MIT | 13 MB (45 MB installed) | Microsoft's engine for running AI models. Only this platform's library is taken from Microsoft's NuGet package. No Intel Mac build in this release. |
 | BiRefNet Lite | MIT | 224 MB | Faster, lighter background-removal model. |
 | BiRefNet | MIT | 973 MB | The model the [Hugging Face demo](https://huggingface.co/spaces/hf-applications/background-removal) uses. |
 | BEN3 | MIT + Meta DINOv3 License | 432 MB | Prama's BEN3 mask generator (`ben3.onnx`, pinned revision `65375e5`), chosen with the Model setting; Auto never picks it. Only the open mask generator, not Prama's commercial refinement network. The weights contain Meta's DINOv3 encoder, so [Meta's DINOv3 License](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md) applies and is shown before the download: no military, weapons, nuclear or espionage use, no reverse engineering, the licence ends if you sue Meta over it, and anyone you pass the model to gets the same licence. The BEN3 repositories ship no LICENSE file, only the model card's statement "MIT, subject to applicable third-party licensing terms". |
+| Real-CUGAN 2x | MIT | 5 MB | Anime and line-art upscaler (conservative variant, `up2x-latest-conservative.onnx`). The file is a third-party conversion by `Hoshino-Yumetsuki/Real-CUGAN-ONNX`, pinned at revision `c582623`, that states no licence of its own; the licence shown is bilibili's, from the upstream repository at a pinned commit. The training data is not disclosed. |
+| Real-CUGAN 4x | MIT | 6 MB | The same at four times the size. |
+| Real-ESRGAN x4plus | BSD-3-Clause | 67 MB | Photographs and general pictures at 4x. `SceneWorks/real-esrgan-onnx` at revision `09f741b`, an export of the official weights. Separate terms for the weights were not found and the training data was not checked. |
 
 Components are kept in `~/Library/Application Support/BeDabelizer/components` on macOS, `%LOCALAPPDATA%\BeDabelizer\components` on Windows and `~/.local/share/bedabelizer/components` on Linux, or in `BEDABELIZER_COMPONENTS` when it is set. Downloads use the system `curl`. They keep running when Settings is closed.
 
-**Use the Neural Engine (Core ML)** lets ONNX Runtime use Core ML on macOS. It is off by default: the CPU path always works, and Core ML compiles the model while it loads, which can take a long while.
+**Check for models** (a button near the top of the components list) looks up the latest pinned version of each installed model and of ONNX Runtime. It reads one small file, [`engine/core/models.json`](engine/core/models.json) on the `main` branch, and downloads no model. When a newer version exists, that component's button reads "Update -> v<revision>" (or "Update -> 1.32" for the runtime). Nothing is downloaded until you press it, and the new version is installed beside the old one, checked against its pinned SHA-256, and only then switched to. The list accepts only Hugging Face file URLs with a checksum. The runtime is offered only for a release the engine has a checksum table for and was tested with: 1.32.0 was run against BiRefNet Lite, BEN3, Real-CUGAN 2x and 4x and Real-ESRGAN x4plus on this build (BiRefNet, the 973 MB model, was not run). A runtime update takes effect after you restart the app.
+
+**Use the Neural Engine (Core ML)** lets ONNX Runtime use Core ML on macOS, for background removal and for image restoration. It is off by default. Core ML is part of the ONNX Runtime library, so there is nothing more to download: the switch is the install. Core ML compiles the model while it loads and the compile is not cached, so the stage line shows it ("Compiling the model for Core ML") and, after three minutes, says how to switch it off. Measured here on an M4: Real-CUGAN 2x (5 MB) compiled and ran a 300 × 200 picture in under a second with the switch on; Real-ESRGAN x4plus (67 MB) had not finished compiling after 20 minutes, so leave the switch off for it.
 
 While an AI line loads or runs, a line under the progress bar names the stage and the time since it began (the same line is added to the batch count during a run): "Loading ONNX Runtime", "Reading the model (224 MB)", "Compiling the model for Core ML (224 MB)" or "Running the model". The engine reports it through the `model_status` call, which does not wait for the session. The Core ML compile is **not cached**: the engine picks the device automatically, which leaves ONNX Runtime's Core ML cache folder unset, so the model compiles again each time it is loaded (a minute after the last use, or on the next run of the program). After three minutes in the compile the line suggests turning Core ML off. On the machine this was tested on, the Core ML compile of BiRefNet Lite had not finished after almost 8 minutes (it was stopped then), so treat Core ML as experimental.
 
@@ -441,6 +469,15 @@ All operations here take an optional `Mask`.
 | Charcoal (ImageMagick) | | |
 | Wave and swirl (ImageMagick) | | |
 | Deband (ffmpeg) | | |
+| Restore / upscale (AI) | model (Auto, Real-CUGAN, Real-ESRGAN), scale (2, 4), strength, tile size | Needs ONNX Runtime and a restoration model (Settings, Components). Hidden until one is installed. |
+
+**Restore / upscale (AI)** makes the picture 2 or 4 times larger and cleans noise and compression, with Real-CUGAN (anime and line art, 2x and 4x) or Real-ESRGAN x4plus (photographs, 4x). Auto uses Real-ESRGAN at 4x when it is downloaded and Real-CUGAN otherwise, and never uses a model with restricted licence terms. Strength is Real-CUGAN's enhancement setting (1 is its default); Real-ESRGAN ignores it. The Real-CUGAN denoise variants are not offered: only the conservative files are pinned.
+
+- *Tiles.* The picture is cut into tiles with 16 to 18 pixels of context on each side; only the centre of each tile's result is kept. With 128-pixel tiles, Real-CUGAN 2x differed from a single pass by a mean of 0.53 levels out of 255 on a 300 × 200 test picture (0.46 on the columns at the first tile boundary, so no visible seam), and Real-ESRGAN 4x by 0.22. The tiler does not feather-blend the overlap; if a model shows a seam the blend can be added.
+- *Size limit.* There is no fixed megapixel cap. Before any tile runs, the job is checked against the memory that is free at that moment: a result needs about 16 bytes per output pixel plus the model's working memory for one tile (about 2 KB per output pixel of the tile, from the measured peaks), and may use 70 % of the free memory. Auto picks the largest tile that fits a third of that. A job that does not fit is refused with a message that names the result size, the room there is and what to change. Settings shows the limit for 2x and 4x as it stands. The `BEDABELIZER_AVAILABLE_MEMORY` variable (bytes) overrides the reading.
+- *Alpha and bit depth.* The model sees colour only. Colour under fully transparent pixels is replaced by the nearest visible colour first, and the alpha channel is resized with Lanczos. Input and output are 8-bit; 16-bit pictures are reduced.
+- *Preview.* While you edit, the reduced preview does not run the model: it shows a plain resize, with a "Plain resize until settled" chip in the preview header, and the AI result comes with the full render once edits settle. While you scrub a video, only the raw frame shows; the model starts once, after you let go and the frame has settled, and a new scrub cancels the run (it stops at the next tile). The operation has its own icon in the stack and the catalog.
+- *Batch.* Runs share one loaded model; use one or two jobs for stacks that restore.
 
 ### Features (find, mark, extract)
 
