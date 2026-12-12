@@ -123,6 +123,11 @@ enum Stage {
     Reading,
     Compiling,
     Running,
+    /// A restoration model is working through tile `done` of `total` (counted from 1).
+    Restoring {
+        done: u32,
+        total: u32,
+    },
 }
 
 static WORKING: Mutex<Option<Working>> = Mutex::new(None);
@@ -174,6 +179,9 @@ pub fn status() -> Option<Value> {
             )
         }
         Stage::Running => ("running", "Running the model".to_owned()),
+        Stage::Restoring { done, total } => {
+            ("restoring", format!("Restoring tile {done} of {total}"))
+        }
     };
     Some(json!({
         "stage": id,
@@ -181,13 +189,6 @@ pub fn status() -> Option<Value> {
         "coreml": now.coreml,
         "elapsed_secs": now.began.elapsed().as_secs(),
     }))
-}
-
-struct Loaded {
-    model: PathBuf,
-    coreml: bool,
-    session: Session,
-    used: Instant,
 }
 
 static LOADED: Mutex<Option<Loaded>> = Mutex::new(None);
@@ -252,42 +253,51 @@ pub fn interrupt() {
     }
 }
 
-/// The subject of `image` as a soft mask the size of the image.
-pub fn subject_mask(image: &Image, model: &Path) -> Result<Mask> {
-    let (width, height) = (image.width(), image.height());
-    let rgb = RgbImage::from_raw(
-        width,
-        height,
-        image
-            .to_rgba8_vec()
-            .chunks_exact(4)
-            .flat_map(|p| [p[0], p[1], p[2]])
-            .collect(),
-    )
-    .ok_or_else(|| failed("image buffer"))?;
-    // BEN3's graph normalises inside and takes plain [0, 1] pixels, resized with Lanczos
-    // as in its reference code. BiRefNet takes ImageNet-normalised pixels.
-    let ben3 = components::installed(Id::Ben3).is_some_and(|path| path == model);
-    let filter = if ben3 {
-        FilterType::Lanczos3
-    } else {
-        FilterType::Triangle
-    };
-    let input = image::imageops::resize(&rgb, SIDE, SIDE, filter);
-    let plane = (SIDE * SIDE) as usize;
-    let mut data = vec![0f32; 3 * plane];
-    for (index, pixel) in input.pixels().enumerate() {
-        for channel in 0..3 {
-            let value = f32::from(pixel.0[channel]) / 255.0;
-            data[channel * plane + index] = if ben3 {
-                value
-            } else {
-                (value - MEAN[channel]) / STD[channel]
-            };
-        }
-    }
+/// A model held by the runner. `run` is the one way to call it.
+pub(crate) struct Loaded {
+    model: PathBuf,
+    coreml: bool,
+    session: Session,
+    used: Instant,
+}
 
-    crate::cancel::check_current()?;
+impl Loaded {
+    /// One model call. Registers the run so `interrupt()` can stop it, and reports a stop
+    /// as the cancel code.
+    pub(crate) fn run<T>(
+        &mut self,
+        call: impl FnOnce(&mut Session, &RunOptions<NoSelectedOutputs>) -> Result<T>,
+    ) -> Result<T> {
+        self.used = Instant::now();
+        // Register before the last check: a cancel lands either here (terminate) or in the
+        // check, never between.
+        let options = Arc::new(RunOptions::new().map_err(failed)?);
+        *RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(&options));
+        let ran = crate::cancel::check_current().and_then(|()| {
+            let result = call(&mut self.session, &options);
+            // A terminated run is an error from the runtime; report it as a cancel.
+            match (result, crate::cancel::check_current()) {
+                (_, Err(cancelled)) => Err(cancelled),
+                (result, Ok(())) => result,
+            }
+        });
+        *RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.used = Instant::now();
+        ran
+    }
+}
+
+/// Load `model` (or reuse it when it is the one already loaded) and call `work` with it
+/// while no other model call can run. One model stays resident: a different one evicts it.
+/// The progress line follows the load; `work` may move it on with `set_tile_progress`.
+pub(crate) fn with_model<T>(
+    model: &Path,
+    work: impl FnOnce(&mut Loaded) -> Result<T>,
+) -> Result<T> {
     let coreml = components::choices().coreml && std::env::consts::OS == "macos";
     let mut guard = LOADED
         .lock()
@@ -327,49 +337,75 @@ pub fn subject_mask(image: &Image, model: &Path) -> Result<Mask> {
         set_stage(Stage::Running);
     }
     let loaded = guard.as_mut().ok_or_else(|| failed("no model loaded"))?;
-    loaded.used = Instant::now();
-    let shape = [1usize, 3, SIDE as usize, SIDE as usize];
-    let tensor = TensorRef::from_array_view((shape, &*data)).map_err(failed)?;
-    // Register before the last check: a cancel lands either here (terminate) or in the
-    // check, never between.
-    let options = Arc::new(RunOptions::new().map_err(failed)?);
-    *RUNNING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(&options));
-    let ran = crate::cancel::check_current().and_then(|()| {
-        let result = loaded
-            .session
-            .run_with_options(ort::inputs![tensor], &*options);
-        // A terminated run is an error from the runtime; report it as a cancel.
-        match (result, crate::cancel::check_current()) {
-            (_, Err(cancelled)) => Err(cancelled),
-            (result, Ok(())) => result.map_err(failed),
-        }
-    });
-    *RUNNING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    let outputs = ran?;
-    let bytes: Vec<u8> = if ben3 {
-        ben3_mask_bytes(&outputs, plane)?
+    work(loaded)
+}
+
+/// Tell the progress line that tile `done` of `total` is running.
+pub(crate) fn set_tile_progress(done: u32, total: u32) {
+    set_stage(Stage::Restoring { done, total });
+}
+
+/// The subject of `image` as a soft mask the size of the image.
+pub fn subject_mask(image: &Image, model: &Path) -> Result<Mask> {
+    let (width, height) = (image.width(), image.height());
+    let rgb = RgbImage::from_raw(
+        width,
+        height,
+        image
+            .to_rgba8_vec()
+            .chunks_exact(4)
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect(),
+    )
+    .ok_or_else(|| failed("image buffer"))?;
+    // BEN3's graph normalises inside and takes plain [0, 1] pixels, resized with Lanczos
+    // as in its reference code. BiRefNet takes ImageNet-normalised pixels.
+    let ben3 = components::installed(Id::Ben3).is_some_and(|path| path == model);
+    let filter = if ben3 {
+        FilterType::Lanczos3
     } else {
-        let last = outputs
-            .len()
-            .checked_sub(1)
-            .ok_or_else(|| failed("no output"))?;
-        let (_, logits) = outputs[last].try_extract_tensor::<f32>().map_err(failed)?;
-        if logits.len() != plane {
-            return Err(failed(format!(
-                "expected a {SIDE} × {SIDE} mask, got {} values",
-                logits.len()
-            )));
-        }
-        logits.iter().map(|&logit| sigmoid_byte(logit)).collect()
+        FilterType::Triangle
     };
+    let input = image::imageops::resize(&rgb, SIDE, SIDE, filter);
+    let plane = (SIDE * SIDE) as usize;
+    let mut data = vec![0f32; 3 * plane];
+    for (index, pixel) in input.pixels().enumerate() {
+        for channel in 0..3 {
+            let value = f32::from(pixel.0[channel]) / 255.0;
+            data[channel * plane + index] = if ben3 {
+                value
+            } else {
+                (value - MEAN[channel]) / STD[channel]
+            };
+        }
+    }
+
+    crate::cancel::check_current()?;
+    let bytes = with_model(model, |loaded| {
+        let shape = [1usize, 3, SIDE as usize, SIDE as usize];
+        let tensor = TensorRef::from_array_view((shape, &*data)).map_err(failed)?;
+        loaded.run(|session, options| {
+            let outputs = session
+                .run_with_options(ort::inputs![tensor], options)
+                .map_err(failed)?;
+            if ben3 {
+                return ben3_mask_bytes(&outputs, plane);
+            }
+            let last = outputs
+                .len()
+                .checked_sub(1)
+                .ok_or_else(|| failed("no output"))?;
+            let (_, logits) = outputs[last].try_extract_tensor::<f32>().map_err(failed)?;
+            if logits.len() != plane {
+                return Err(failed(format!(
+                    "expected a {SIDE} × {SIDE} mask, got {} values",
+                    logits.len()
+                )));
+            }
+            Ok(logits.iter().map(|&logit| sigmoid_byte(logit)).collect())
+        })
+    })?;
     let small = GrayImage::from_raw(SIDE, SIDE, bytes).ok_or_else(|| failed("mask buffer"))?;
-    drop(outputs);
-    loaded.used = Instant::now();
-    drop(guard);
     let full = image::imageops::resize(&small, width, height, FilterType::Triangle);
     Mask::new(width, height, full.into_raw())
 }

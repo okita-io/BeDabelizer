@@ -163,6 +163,8 @@ pub fn call(request: &str) -> String {
     match (op, parsed.as_ref()) {
         ("components", _) => return components_status(),
         ("component_install", Some(value)) => return wrap(component_install(value)),
+        ("component_update", Some(value)) => return wrap(component_update(value)),
+        ("components_check", _) => return wrap(components_check()),
         ("component_cancel", Some(value)) => return wrap(component_cancel(value)),
         ("component_remove", Some(value)) => return wrap(component_remove(value)),
         ("components_settings", Some(value)) => return wrap(components_settings(value)),
@@ -623,6 +625,31 @@ fn component_install(value: &Value) -> Result<(), EngineError> {
             "accept the license to download this component",
         ));
     }
+    spawn_install(id, move |progress| {
+        components::install(id, accept, progress)
+    })
+}
+
+/// Install the newer version found by "Check for models", on its own thread. Only ever
+/// started by the user's click on that component's Update button.
+fn component_update(value: &Value) -> Result<(), EngineError> {
+    let id = component_id(value)?;
+    spawn_install(id, move |progress| components::update(id, progress))
+}
+
+/// Look up the latest pinned versions on its own thread. Downloads no model.
+fn components_check() -> Result<(), EngineError> {
+    std::thread::Builder::new()
+        .name("bedabelizer-check-models".to_owned())
+        .spawn(components::check_for_updates)
+        .map(|_| ())
+        .map_err(|err| EngineError::new(ErrorCode::Io, err.to_string()))
+}
+
+fn spawn_install(
+    id: components::Id,
+    job: impl FnOnce(&components::Install) -> Result<(), EngineError> + Send + 'static,
+) -> Result<(), EngineError> {
     let mut running = installs();
     if running
         .get(id.as_str())
@@ -638,8 +665,7 @@ fn component_install(value: &Value) -> Result<(), EngineError> {
     std::thread::Builder::new()
         .name(format!("bedabelizer-install-{}", id.as_str()))
         .spawn(move || {
-            let result = components::install(id, accept, &worker);
-            if let Err(err) = result {
+            if let Err(err) = job(&worker) {
                 *worker
                     .error
                     .lock()
@@ -1148,6 +1174,19 @@ fn preview_now(session: &Session, quality: Quality, value: &Value) -> Result<Val
     }
 }
 
+const RESTORE_PROXY_NOTE: &str =
+    "Preview shows a plain resize; the AI result appears when edits settle";
+
+/// Whether an enabled Restore / upscale line is at or above the line shown.
+fn uses_restoration(stack: &bedabelizer_core::Stack, through: Option<usize>) -> bool {
+    let end = through.map_or(stack.lines().len(), |stop| stop + 1);
+    stack
+        .lines()
+        .iter()
+        .take(end)
+        .any(|line| line.enabled && line.func == "restore_upscale")
+}
+
 fn run_preview(job: &PreviewJob, cancel: &CancelToken) -> Result<Value, EngineError> {
     let mut cache = job
         .cache
@@ -1195,6 +1234,10 @@ fn run_preview(job: &PreviewJob, cancel: &CancelToken) -> Result<Value, EngineEr
         "source_width": rendered.source_width,
         "source_height": rendered.source_height,
         "proxy": rendered.scale < 1.0,
+        // A proxy shows a plain resize for Restore / upscale; the AI result comes with the
+        // settled full render.
+        "restore_note": (rendered.scale < 1.0 && uses_restoration(&job.stack, job.through))
+            .then_some(RESTORE_PROXY_NOTE),
         // The shown line has a selection. `selection_shown` says it was tinted on the picture.
         "selection": rendered.mask.is_some(),
         "selection_shown": tinted.is_some(),
@@ -1911,7 +1954,16 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["onnxruntime", "birefnet_lite", "birefnet", "ben3", "ffmpeg"]
+            [
+                "onnxruntime",
+                "birefnet_lite",
+                "birefnet",
+                "ben3",
+                "realcugan_2x",
+                "realcugan_4x",
+                "realesrgan_x4",
+                "ffmpeg"
+            ]
         );
         for entry in status["components"].as_array().unwrap() {
             let text = entry["license_text"].as_str().unwrap();
@@ -1920,6 +1972,9 @@ mod tests {
             } else if entry["id"] == "ben3" {
                 // BEN3 ships no MIT text; its entry carries Meta's DINOv3 licence too.
                 assert!(text.contains("DINOv3 License"));
+            } else if entry["id"] == "realesrgan_x4" {
+                assert_eq!(entry["license"], "BSD-3-Clause");
+                assert!(text.contains("Redistribution and use in source and binary forms"));
             } else {
                 assert_eq!(entry["license"], "MIT");
                 assert!(text.contains("Permission is hereby granted"));
@@ -2105,3 +2160,7 @@ mod tests {
         assert!(!saved.contains("fed_by"), "{saved}");
     }
 }
+
+#[cfg(test)]
+#[path = "restoration_tests.rs"]
+mod restoration_tests;

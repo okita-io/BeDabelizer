@@ -345,6 +345,12 @@ impl Stack {
                     format!("{} needs {}", spec.name, backend_name(spec.backend)),
                 ));
             }
+            if spec.id == "restore_upscale"
+                && backends.allows(crate::registry::Backend::OnnxRestore)
+                && let Some((code, text)) = crate::restore::line_alert(&line.params)
+            {
+                alerts.push(Alert::new(&line.id, index, code, text));
+            }
             if spec.id == "background_to_alpha"
                 && !backends.allows(crate::registry::Backend::Onnx)
                 && line
@@ -555,6 +561,9 @@ fn backend_name(backend: crate::registry::Backend) -> &'static str {
         crate::registry::Backend::OpenCv => "OpenCV (build the engine with --features opencv)",
         crate::registry::Backend::Onnx => {
             "background removal (download it in Settings, Components)"
+        }
+        crate::registry::Backend::OnnxRestore => {
+            "image restoration (download a model in Settings, Components)"
         }
     }
 }

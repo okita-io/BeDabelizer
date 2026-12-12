@@ -33,11 +33,13 @@ pub mod params;
 pub mod pipeline;
 pub mod preview;
 pub mod registry;
+mod restore;
 mod selection;
 mod set_color;
 pub mod settings;
 pub mod stack;
 mod subject;
+pub mod tiles;
 pub mod value;
 pub mod video;
 

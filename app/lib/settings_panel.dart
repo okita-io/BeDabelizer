@@ -76,7 +76,10 @@ class _SettingsDialogState extends State<SettingsDialog> {
         if (item is Map<String, dynamic>) item,
   ];
 
+  bool get _checking => (_status?['check'] as Map?)?['running'] == true;
+
   bool get _downloading =>
+      _checking ||
       _list(_status?['components'])
           .any((c) => (c['progress'] as Map?)?['running'] == true);
 
@@ -118,6 +121,78 @@ class _SettingsDialogState extends State<SettingsDialog> {
         'id': component['id'],
         'accept_license': true,
       }),
+    );
+  }
+
+  /// Looks up the latest pinned version of each installed model. Downloads nothing.
+  Future<void> _check() async =>
+      _apply(await widget.engine.call({'op': 'components_check'}));
+
+  /// Installs the newer version found by the check. Runs only from the Update button.
+  Future<void> _update(Map<String, dynamic> component) async => _apply(
+    await widget.engine.call({'op': 'component_update', 'id': component['id']}),
+  );
+
+  /// `v09f741b` for a model revision, `1.32` for a runtime release.
+  String _versionLabel(String id, Object? version) {
+    final text = '$version';
+    if (id == 'onnxruntime') {
+      return text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
+    }
+    return 'v$text';
+  }
+
+  Widget _checkRow(Map<String, dynamic> status) {
+    final check = status['check'] as Map? ?? const {};
+    final running = check['running'] == true;
+    final error = check['error'] as String?;
+    final updates = _list(status['components'])
+        .where((component) => component['update'] != null)
+        .length;
+    final String line;
+    if (running) {
+      line = 'Looking up the latest versions…';
+    } else if (check['done'] != true) {
+      line = 'Looks up the latest pinned version of each installed model and of ONNX Runtime. Nothing is downloaded until you press Update.';
+    } else if (error != null) {
+      line = error;
+    } else if (updates == 0) {
+      line = 'Everything installed is the latest version.';
+    } else {
+      line =
+          '$updates update${updates == 1 ? '' : 's'} found. Nothing is downloaded until you press Update.';
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          OutlinedButton.icon(
+            key: const Key('check-models'),
+            onPressed: running ? null : () => unawaited(_check()),
+            icon: running
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.manage_search, size: 18),
+            label: const Text('Check for models'),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              line,
+              key: const Key('check-models-status'),
+              style: error != null && !running
+                  ? TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                      fontSize: 12,
+                    )
+                  : Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -182,13 +257,30 @@ class _SettingsDialogState extends State<SettingsDialog> {
         child: const Text('Cancel'),
       );
     } else if (installed) {
-      action = OutlinedButton(
+      final update = component['update'] as Map?;
+      final remove = OutlinedButton(
         key: Key('remove-$id'),
         onPressed: () async => _apply(
           await widget.engine.call({'op': 'component_remove', 'id': id}),
         ),
         child: const Text('Remove'),
       );
+      action = update == null
+          ? remove
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FilledButton(
+                  key: Key('update-$id'),
+                  onPressed: () => unawaited(_update(component)),
+                  child: Text(
+                    'Update -> ${_versionLabel(id, update['version'])}',
+                  ),
+                ),
+                const SizedBox(width: 6),
+                remove,
+              ],
+            );
     } else {
       action = FilledButton.tonal(
         key: Key('download-$id'),
@@ -239,6 +331,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
               [
                 component['description'] as String? ?? '',
                 if (installed) 'Uses ${_megabytes(component['disk_bytes'])}.',
+                if (installed && component['group'] != 'Video')
+                  'Version ${component['version']}.',
                 ?unavailable,
               ].join(' '),
               style: Theme.of(context).textTheme.bodySmall,
@@ -347,6 +441,24 @@ class _SettingsDialogState extends State<SettingsDialog> {
     );
   }
 
+  /// What Restore / upscale does, which model Auto uses, and the size limit as it stands now.
+  String _restorationIntro(Map<String, dynamic> status) {
+    final restoration = status['restoration'] as Map? ?? const {};
+    final limits = (restoration['limits'] as List? ?? const [])
+        .whereType<Map>()
+        .map((l) => '${l['max_megapixels']} MP at ${l['scale']}x')
+        .join(' and ');
+    final available = (status['available_memory_bytes'] as num?)?.toDouble();
+    final memory = available == null
+        ? ''
+        : '${(available / (1 << 30)).toStringAsFixed(1)} GB of memory is free right now';
+    return 'Adds Restore / upscale (AI) to the Filters group, which makes a picture 2 or 4 times larger and cleans up noise and compression. It runs on this computer and needs ONNX Runtime and at least one model. '
+        'Auto uses Real-ESRGAN (photographs) at 4x when it is downloaded, and Real-CUGAN (anime and line art) otherwise; pick Real-CUGAN yourself for anime. Auto never uses a model with restricted licence terms. '
+        'Large pictures are slow and are cut into tiles. '
+        'Size limit: the result has to fit in the memory that is free when the job runs, so there is no fixed megapixel cap. The limit comes from that memory, the scale and the tile size, and a bigger job is refused with a message that names the sizes. '
+        '${memory.isEmpty ? '' : '$memory, which allows about ${limits.isEmpty ? 'a limited size' : limits} (at the largest tile that fits).'}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final status = _status;
@@ -411,6 +523,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                         'Nothing is downloaded until you accept its license. Files are checked against a fixed checksum and kept in ${status['folder']}.',
                         style: theme.textTheme.bodySmall,
                       ),
+                      _checkRow(status),
                       if (_error != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
@@ -430,9 +543,26 @@ class _SettingsDialogState extends State<SettingsDialog> {
                         '${memory == null ? '' : ' This computer has ${(memory / (1 << 30)).round()} GB of memory; Auto uses BiRefNet from 16 GB and BiRefNet Lite below that, and never BEN3.'}',
                         style: theme.textTheme.bodySmall,
                       ),
-                      for (final component in _list(
-                        status['components'],
-                      ).where((component) => component['group'] != 'Video'))
+                      for (final component in _list(status['components']).where(
+                        (component) =>
+                            component['group'] != 'Video' &&
+                            component['group'] != 'Image restoration',
+                      ))
+                        _component(component),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Image restoration',
+                        style: theme.textTheme.titleSmall,
+                      ),
+                      Text(
+                        _restorationIntro(status),
+                        key: const Key('restoration-intro'),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      for (final component in _list(status['components']).where(
+                        (component) =>
+                            component['group'] == 'Image restoration',
+                      ))
                         _component(component),
                       if (status['coreml_supported'] == true)
                         SwitchListTile(
@@ -440,7 +570,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                           contentPadding: EdgeInsets.zero,
                           title: const Text('Use the Neural Engine (Core ML)'),
                           subtitle: const Text(
-                            'Can be much faster on Apple silicon. The first run compiles the model, which takes a while. Off runs on the CPU, which always works.',
+                            'For background removal and image restoration. Off by default. Core ML can be faster on Apple silicon, but it compiles the model each time the model loads, which can take minutes for the large background models. Off runs on the CPU, which always works. Included with ONNX Runtime, so there is nothing more to download.',
                           ),
                           value: status['coreml'] == true,
                           onChanged: (on) async => _apply(

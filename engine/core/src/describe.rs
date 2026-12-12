@@ -96,6 +96,7 @@ pub fn backend_name(backend: Backend) -> &'static str {
         Backend::Ffmpeg => "ffmpeg",
         Backend::OpenCv => "opencv",
         Backend::Onnx => "onnx",
+        Backend::OnnxRestore => "onnx_restore",
     }
 }
 
