@@ -182,7 +182,65 @@ pub fn cached_frame(
     }
     let png = frame_png(path, index, info, ffmpeg)?;
     io::atomic_write(&file, &png)?;
+    prune_frames(&std::env::temp_dir(), FRAME_CACHE_BYTES, &file);
     Ok(file)
+}
+
+/// Extracted frames kept on disk, all videos together.
+pub const FRAME_CACHE_BYTES: u64 = 512 * 1024 * 1024;
+const FRAME_DIR_PREFIX: &str = "bedabelizer-frames-";
+
+/// Delete the oldest extracted frames under `root` until what is left fits `limit`
+/// bytes, then remove folders that ended up empty. `keep` (the frame just written) is
+/// never deleted. Oldest means first written: a frame's modified time is part of the
+/// preview cache key, so reading a frame must not touch it.
+///
+/// shortcut: errors are ignored (a frame in use elsewhere stays); a cap this loose is
+/// not worth failing a scrub over.
+pub fn prune_frames(root: &Path, limit: u64, keep: &Path) {
+    let Ok(dirs) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut frames = Vec::new();
+    let mut total = 0u64;
+    let mut folders = Vec::new();
+    for dir in dirs.flatten() {
+        if !dir
+            .file_name()
+            .to_string_lossy()
+            .starts_with(FRAME_DIR_PREFIX)
+            || !dir.path().is_dir()
+        {
+            continue;
+        }
+        folders.push(dir.path());
+        let Ok(files) = std::fs::read_dir(dir.path()) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("frame-") || !name.ends_with(".png") {
+                continue;
+            }
+            if let Ok(meta) = file.metadata() {
+                total += meta.len();
+                frames.push((meta.modified().ok(), meta.len(), file.path()));
+            }
+        }
+    }
+    frames.sort();
+    for (_, len, file) in frames {
+        if total <= limit {
+            break;
+        }
+        if file != keep && std::fs::remove_file(&file).is_ok() {
+            total -= len;
+        }
+    }
+    for folder in folders {
+        // Fails while the folder still has files, which is what we want.
+        let _ = std::fs::remove_dir(folder);
+    }
 }
 
 fn frame_png(path: &Path, index: u32, info: &VideoInfo, ffmpeg: Option<&str>) -> Result<Vec<u8>> {
@@ -450,6 +508,41 @@ fn cache_dir(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pruning_drops_the_oldest_frames_first_and_never_the_one_just_written() {
+        let root = std::env::temp_dir().join(format!("bedabelizer-prune-{}", std::process::id()));
+        let one = root.join(format!("{FRAME_DIR_PREFIX}a"));
+        let two = root.join(format!("{FRAME_DIR_PREFIX}b"));
+        std::fs::create_dir_all(&one).unwrap();
+        std::fs::create_dir_all(&two).unwrap();
+        let other = root.join("unrelated.png");
+        std::fs::write(&other, [0u8; 100]).unwrap();
+        let mut made = Vec::new();
+        for (dir, name) in [
+            (&one, "frame-0.png"),
+            (&one, "frame-1.png"),
+            (&two, "frame-0.png"),
+        ] {
+            let file = dir.join(name);
+            std::fs::write(&file, [0u8; 100]).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            made.push(file);
+        }
+        // Room for one frame: the two oldest go, the newest is kept.
+        prune_frames(&root, 100, &made[2]);
+        assert!(!made[0].exists() && !made[1].exists());
+        assert!(made[2].exists());
+        assert!(!one.exists(), "an emptied folder is removed");
+        assert!(
+            other.exists(),
+            "files outside the frame folders are left alone"
+        );
+        // Even over the limit, the frame just written stays.
+        prune_frames(&root, 0, &made[2]);
+        assert!(made[2].exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn ffmpeg_banner_text_counts_the_frames() {
