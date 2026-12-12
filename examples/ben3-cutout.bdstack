@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "lines": [
+    {
+      "id": "l1",
+      "fn": "select_subject",
+      "params": {
+        "model": "ben3"
+      },
+      "enabled": true
+    },
+    {
+      "id": "l2",
+      "fn": "sel_soften",
+      "params": {
+        "radius": 1.5
+      },
+      "enabled": true
+    },
+    {
+      "id": "l3",
+      "fn": "mask_to_alpha",
+      "enabled": true
+    },
+    {
+      "id": "l4",
+      "fn": "save",
+      "params": {
+        "create_folders": true,
+        "if_exists": "overwrite",
+        "metadata": "keep"
+      },
+      "enabled": true
+    }
+  ]
+}

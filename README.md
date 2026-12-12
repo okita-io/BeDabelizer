@@ -40,6 +40,35 @@ What each line does:
 
 Every size in the stack is a percent: the ellipse is centered at 50%, 50% with radii of 37.5% of the width and height, and the blur radius is 6.25% of the shorter side. So the same stack fits a picture of any size, and on a wide picture the clear area becomes an oval. For a wider or narrower fade, change the blur percent. For a smaller or larger clear area, change the two radii.
 
+## Example: cutting out a subject with BEN3
+
+`examples/ben3-cutout.bdstack` cuts the subject out of a picture. It needs only ONNX Runtime and the BEN3 model (Settings, Components). `examples/lite-cutout.bdstack` is the same stack with BiRefNet Lite, to compare.
+
+```sh
+bedabelizer check --stack examples/ben3-cutout.bdstack
+bedabelizer run --stack examples/ben3-cutout.bdstack --in frames/ --out cutouts/
+```
+
+| Line | What it does |
+| --- | --- |
+| 1 Select subject (AI), Model `ben3` | BEN3 gives three candidate masks and a ranking for each; the best-ranked one becomes the selection. |
+| 2 Soften selection, 1.5 px | Smooths the mask edge a little. |
+| 3 Mask to alpha | Writes the mask into the picture's transparency. |
+| 4 Save | Saves a PNG in the output folder. |
+
+Before and after, on a monster, a goblin and a frame taken from a video (left: input, right: BEN3 cutout on a checkerboard):
+
+![Goblin archer, before and after](docs/images/ben3-goblin-before-after.webp)
+![Lantern stag, before and after](docs/images/ben3-lanternstag-before-after.webp)
+![Fox, before and after](docs/images/ben3-cinderfox-before-after.webp)
+![Video frame, before and after](docs/images/ben3-video-frame-before-after.webp)
+
+Compared with BiRefNet Lite on the same five 1024 × 1024 pictures (CPU, one image at a time, Apple silicon; measured, not a benchmark): BEN3 took about 4.1 s per picture and BiRefNet Lite about 8.3 s. Loading and one picture peaked at 4.1 GB for BEN3 and 4.2 GB for Lite; a five-picture run peaked at 6.0 GB and 5.5 GB. The masks agree closely (inside-the-mask overlap 93 to 98 %). BEN3's edges are cleaner: Lite leaves a faint light fringe on dark fur and fills the gap between antlers, while BEN3 cuts it out (left Lite, right BEN3):
+
+![Antlers, BiRefNet Lite on the left, BEN3 on the right](docs/images/ben3-vs-lite-antlers.webp)
+
+Where BEN3 is worse or merely different: it covers 2 to 7 % less of the picture, because it turns glows (the lantern's halo) into semi-transparent pixels where Lite keeps them opaque, which may not be what you want for light effects. It also leaves a faint dotted fringe on the pale wing edges. It is a 432 MB download with extra licence terms, it needs slightly more memory in a batch, and it resizes the picture to 1024 × 1024 without keeping its shape, as its reference code does. Prama's published benchmark numbers belong to the commercial network, which is not included here, so none are claimed. This comparison covers five pictures and shows no more than that.
+
 ## The stack
 
 The stack is an ordered list on the left of the window. One line is selected at a time and the preview follows it.
@@ -231,6 +260,7 @@ The same panel lists the optional components the app can download, each with its
 | ONNX Runtime 1.31.1 | MIT | 13 MB (45 MB installed) | Microsoft's engine for running AI models. Only this platform's library is taken from Microsoft's NuGet package. No Intel Mac build in this release. |
 | BiRefNet Lite | MIT | 224 MB | Faster, lighter background-removal model. |
 | BiRefNet | MIT | 973 MB | The model the [Hugging Face demo](https://huggingface.co/spaces/hf-applications/background-removal) uses. |
+| BEN3 | MIT + Meta DINOv3 License | 432 MB | Prama's BEN3 mask generator (`ben3.onnx`, pinned revision `65375e5`), chosen with the Model setting; Auto never picks it. Only the open mask generator, not Prama's commercial refinement network. The weights contain Meta's DINOv3 encoder, so [Meta's DINOv3 License](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md) applies and is shown before the download: no military, weapons, nuclear or espionage use, no reverse engineering, the licence ends if you sue Meta over it, and anyone you pass the model to gets the same licence. The BEN3 repositories ship no LICENSE file, only the model card's statement "MIT, subject to applicable third-party licensing terms". |
 
 Components are kept in `~/Library/Application Support/BeDabelizer/components` on macOS, `%LOCALAPPDATA%\BeDabelizer\components` on Windows and `~/.local/share/bedabelizer/components` on Linux, or in `BEDABELIZER_COMPONENTS` when it is set. Downloads use the system `curl`. They keep running when Settings is closed.
 
@@ -340,7 +370,7 @@ Take the background color from the picture: add Point (a corner), then Color fro
 
 Limits. It needs one solid, known background color; it does not remove a textured or mixed background (the AI mask only protects the subject). Alpha is exact only where the foreground has a channel at the extreme farthest from the background, such as a 0 channel over white. A foreground with no such channel, such as grey, silver, pastel or very light colors over white, comes out partly transparent with a more saturated color. Over the original background it still looks the same, but over a dark background it does not. In a test with monster art flattened onto white and onto magenta, the grey armor and axe turned translucent and, over magenta, green. Use Protect subject for such subjects. Glow colors near the background, JPEG noise (raise Softness) and subject colors equal to the background fail the same way.
 
-The AI operations run BiRefNet on this computer through ONNX Runtime, downloaded from [Settings](#settings-and-downloads). The model sees the picture at 1024 × 1024 and its soft mask is scaled back to the picture's size, so the reduced preview and the full-size result look the same. Select subject gives the mask to refine with the edits below (Soften, Grow, Sharpen) before Delete selected or Mask to alpha. Auto picks BiRefNet on a computer with 16 GB of memory or more and BiRefNet Lite otherwise. Measured on an Apple silicon Mac with 24 GB, on the CPU, for one image including loading the model: BiRefNet Lite about 9 seconds and 4.3 GB of memory at peak, BiRefNet about 13 seconds and 5.2 GB. The model stays loaded while it is in use and is let go after a minute without use.
+The AI operations run BiRefNet on this computer through ONNX Runtime, downloaded from [Settings](#settings-and-downloads). The model sees the picture at 1024 × 1024 and its soft mask is scaled back to the picture's size, so the reduced preview and the full-size result look the same. Select subject gives the mask to refine with the edits below (Soften, Grow, Sharpen) before Delete selected or Mask to alpha. Auto picks BiRefNet on a computer with 16 GB of memory or more and BiRefNet Lite otherwise; the Model setting can also pick BEN3, which Auto never does. Measured on an Apple silicon Mac with 24 GB, on the CPU, for one image including loading the model: BiRefNet Lite about 9 seconds and 4.3 GB of memory at peak, BiRefNet about 13 seconds and 5.2 GB. The model stays loaded while it is in use and is let go after a minute without use.
 
 Mask edit notes:
 

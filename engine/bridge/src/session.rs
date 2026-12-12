@@ -1833,11 +1833,17 @@ mod tests {
             .iter()
             .map(|entry| entry["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, ["onnxruntime", "birefnet_lite", "birefnet", "ffmpeg"]);
+        assert_eq!(
+            ids,
+            ["onnxruntime", "birefnet_lite", "birefnet", "ben3", "ffmpeg"]
+        );
         for entry in status["components"].as_array().unwrap() {
             let text = entry["license_text"].as_str().unwrap();
             if entry["id"] == "ffmpeg" {
                 assert!(text.contains("GNU LESSER GENERAL PUBLIC LICENSE"));
+            } else if entry["id"] == "ben3" {
+                // BEN3 ships no MIT text; its entry carries Meta's DINOv3 licence too.
+                assert!(text.contains("DINOv3 License"));
             } else {
                 assert_eq!(entry["license"], "MIT");
                 assert!(text.contains("Permission is hereby granted"));

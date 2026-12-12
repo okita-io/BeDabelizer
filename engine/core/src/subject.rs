@@ -1,4 +1,4 @@
-//! Select subject and Remove background: BiRefNet through ONNX Runtime (see `ml`).
+//! Select subject and Remove background: BiRefNet or BEN3 through ONNX Runtime (see `ml`).
 //!
 //! Both need the downloaded components. Without them they are hidden from the catalog
 //! and a stack that uses one shows an alert, like any missing backend.
@@ -21,11 +21,12 @@ fn spec(id: &'static str, name: &'static str) -> OpSpec {
     OpSpec::new(id, name, Category::Selection, Backend::Onnx)
         .family("subject")
         .param(
-            Param::choices("model", &["auto", "lite", "full"], "auto")
+            Param::choices("model", &["auto", "lite", "full", "ben3"], "auto")
                 .label("Model")
                 .help(
                     "Auto uses BiRefNet on a computer with 16 GB of memory or more and \
-                     BiRefNet Lite otherwise, from the models that are downloaded.",
+                     BiRefNet Lite otherwise, from the models that are downloaded. BEN3 is \
+                     only used when you pick it.",
                 ),
         )
 }
