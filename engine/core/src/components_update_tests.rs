@@ -16,6 +16,7 @@ fn temp(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("bedabelizer-update-{name}-{}", std::process::id()))
 }
 
+#[cfg(unix)]
 fn pin(version: &str, url: &str, bytes: &[u8]) -> ModelPin {
     ModelPin {
         version: version.to_owned(),
