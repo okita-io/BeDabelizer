@@ -225,7 +225,8 @@ fn font_choice(ctx: &Ctx<'_>) -> (String, f64) {
                 .unwrap_or(32.0);
             (family, size)
         }
-        _ => ("bundled".to_owned(), 32.0),
+        // The declared default of the font parameter (see Param::font).
+        _ => ("sans-serif".to_owned(), 32.0),
     }
 }
 
@@ -1210,10 +1211,6 @@ mod tests {
         let drawn = run(image, |stack| {
             let mut params = Params::new();
             params.insert("text", json!("Hello"));
-            params.insert(
-                "font",
-                json!({"family": "sans-serif", "size": 32.0, "weight": 400}),
-            );
             params.insert("anchor", json!("top_left"));
             stack.insert_below("add_text", params);
         })
