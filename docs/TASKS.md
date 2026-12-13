@@ -742,6 +742,28 @@ Plan and evidence: [restoration-plan.md](restoration-plan.md). One operation, `r
 
 **Files that collide.** Tasks that edit the same file must not run in parallel: `engine/core/src/components.rs` (S2, C1, R1, A1, W1), `engine/core/src/ml.rs` (S3, S4), `engine/core/src/registry.rs` and `stack.rs` (S5), `app/lib/settings_panel.dart` (S7, and one line in each model group), `engine/bridge/src/session.rs` (the id-list test: S2 and every model group), `README.md` (S9 and each model group). Do model groups one after another in the shared files, or rebase on each other.
 
+### Status (built on `feat/restoration`)
+
+Done: T-14.S1 to S9, C1, C2, C3 (quality check), R1, R2, R3 (partly, see below). Not built: group A (APISR, waits on the owner's licence decision) and group W.
+
+**Owner decisions applied** (these override the plan's recommendations):
+
+1. ONNX files come from third-party Hugging Face repositories pinned by revision and SHA-256, listed in `engine/core/models.json`. Exception, by the conductor's later rule (no pin from a repository without a licence): `Hoshino-Yumetsuki/Real-CUGAN-ONNX` has no licence, so Real-CUGAN is exported by `tools/export_realcugan.py` from bilibili's MIT code and release weights. `tools/check_realcugan_export.py` shows the export matches the Hoshino file exactly (max difference 0 levels, 2x and 4x, alpha 0, 1, 1.5, even and odd sizes) and upstream PyTorch within 1 level (rounding). The export is pinned by SHA-256 with an empty URL until it is hosted; Settings shows it as not downloadable.
+2. Category Filters, with the `auto_fix_high` icon for this operation (`app/lib/category_style.dart`).
+3. No fixed 100 MP cap. `tiles.rs` derives the limit from the memory available at run time, the scale and the tile size, and refuses an over-limit job with `E_TOO_LARGE` and a message naming the sizes. Settings explains it and shows the current limits.
+4. Proxy previews are a plain Lanczos resize (the line says so with a chip); video scrubbing shows only the raw frame and the model starts after the settle delay, using the PR #15 machinery (`onnx_restore` is a slow backend).
+5. Settings has "Check for models". It reads `models.json` from `main` and downloads nothing. A newer pinned version turns that component's button into "Update -> vX". Updates install beside the old version, check the pinned SHA-256, then switch.
+6. Settings shows the installed ONNX Runtime version and offers "Update -> 1.32" when it is newer. 1.32.0 was run against BiRefNet Lite, BEN3, Real-CUGAN 2x and 4x and Real-ESRGAN x4plus (all pass). Full BiRefNet (973 MB) was not run on 1.32.
+7. Core ML is part of the ONNX Runtime library, so the Settings switch is the install. It is off by default and restoration honours it. Real-CUGAN 2x works with it on; Real-ESRGAN x4plus did not finish compiling in 20 minutes.
+
+**Differences from the tasks as written**
+
+- T-14.S1: tiles are cropped cores with context, not feather-blended. The "counting allocator" check is not possible because the workspace forbids `unsafe`; the test checks tile sizes and output size, and the PR records a peak from `/usr/bin/time -l`.
+- T-14.S5: `Backends` gained a field, so one struct literal in `tests/background_to_alpha.rs` got `onnx_restore: false`. No assertion changed.
+- Existing assertions that encoded the old behaviour and were updated: the bridge id-list test and its "every licence is MIT" check (new ids; BSD-3-Clause for Real-ESRGAN), and the component licence-text check in `components.rs` (accepts "BSD 3-Clause License"). One struct literal in the `components.rs` tests got `..Choices::default()`.
+- The `denoise` setting was not added: only the conservative Real-CUGAN files are pinned.
+- T-14.R3: no photograph is in the repository, so Real-ESRGAN was measured and looked at on an anime picture only.
+
 ### Shared work
 
 ### T-14.S1 Tiling helper

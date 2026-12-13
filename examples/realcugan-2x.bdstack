@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "lines": [
+    {
+      "id": "l1",
+      "fn": "restore_upscale",
+      "params": {
+        "model": "realcugan",
+        "scale": "2"
+      },
+      "enabled": true
+    },
+    {
+      "id": "l2",
+      "fn": "set_format",
+      "params": {
+        "format": "png"
+      },
+      "enabled": true
+    },
+    {
+      "id": "l3",
+      "fn": "save",
+      "params": {
+        "create_folders": true,
+        "if_exists": "overwrite",
+        "metadata": "keep"
+      },
+      "enabled": true
+    }
+  ]
+}

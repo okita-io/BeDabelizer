@@ -27,6 +27,9 @@ pub enum Backend {
     OpenCv,
     /// ONNX Runtime and a model, downloaded from Settings.
     Onnx,
+    /// ONNX Runtime and at least one image-restoration model. Separate from `Onnx`,
+    /// because a mask model alone cannot run a restoration operation.
+    OnnxRestore,
 }
 
 /// Which optional tools were found. Native is always available.
@@ -37,6 +40,7 @@ pub struct Backends {
     pub ffmpeg: bool,
     pub opencv: bool,
     pub onnx: bool,
+    pub onnx_restore: bool,
 }
 
 impl Backends {
@@ -48,6 +52,7 @@ impl Backends {
             ffmpeg: false,
             opencv: false,
             onnx: false,
+            onnx_restore: false,
         }
     }
 
@@ -58,6 +63,7 @@ impl Backends {
         Self {
             opencv: cfg!(feature = "opencv"),
             onnx: crate::ml::ready(),
+            onnx_restore: crate::restore::ready(),
             ..Self::native_only()
         }
     }
@@ -70,6 +76,7 @@ impl Backends {
             Backend::Ffmpeg => self.ffmpeg,
             Backend::OpenCv => self.opencv,
             Backend::Onnx => self.onnx,
+            Backend::OnnxRestore => self.onnx_restore,
         }
     }
 }

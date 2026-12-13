@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "note": "The model files the app offers, each pinned by revision and SHA-256. The app embeds this file as its default and fetches this path from the main branch when you press \"Check for models\" in Settings. Nothing is downloaded until you press Download or Update. Only https://huggingface.co/ URLs are accepted. An entry with an empty url is pinned by checksum but not hosted yet; Settings shows it as not downloadable.",
+  "models": {
+    "birefnet_lite": {
+      "version": "de15b22",
+      "url": "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
+      "sha256": "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
+      "size": 224005088
+    },
+    "birefnet": {
+      "version": "534d3c8",
+      "url": "https://huggingface.co/onnx-community/BiRefNet-ONNX/resolve/534d3c82d3bb8b2f0867db6dfbc3a525b8e42f67/onnx/model.onnx",
+      "sha256": "58f621f00f5d756097615970a88a791584600dcf7c45b18a0a6267535a1ebd3c",
+      "size": 972666916
+    },
+    "ben3": {
+      "version": "65375e5",
+      "url": "https://huggingface.co/PramaLLC/BEN3/resolve/65375e59851e9ce58ca5033bfa44f4ff75aa00d5/ben3.onnx",
+      "sha256": "a8aee342cb7742e95cf1a3251201608e0978701c6ddc39598ca1b6fce7ccd4f3",
+      "size": 431727379
+    },
+    "realcugan_2x": {
+      "version": "b680c4a",
+      "url": "",
+      "sha256": "cef877302f2a2e48ca6b5503fe59582b78758a060114363728f35aec57b42dab",
+      "size": 5167060,
+      "source": "tools/export_realcugan.py from bilibili/ailab 680c4a2 (MIT) and the Real-CUGAN release updated_weights.zip"
+    },
+    "realcugan_4x": {
+      "version": "b680c4a",
+      "url": "",
+      "sha256": "8897967dc8e03353fae3bd41be7b254e9173d170360faece3156051e5d910520",
+      "size": 5658183,
+      "source": "tools/export_realcugan.py from bilibili/ailab 680c4a2 (MIT) and the Real-CUGAN release updated_weights.zip"
+    },
+    "realesrgan_x4": {
+      "version": "09f741b",
+      "url": "https://huggingface.co/SceneWorks/real-esrgan-onnx/resolve/09f741bac80a246b407da3ee902bf5f3291b602f/real_esrgan_x4.onnx",
+      "sha256": "5c586662929cbc686c1a5c38d9c060dbdb4ea5863a1f7672b8c0761e6b89c033",
+      "size": 67051616
+    }
+  },
+  "onnxruntime": {
+    "version": "1.32.0",
+    "note": "The app only offers a runtime version it has a pinned checksum table for and has been tested with."
+  }
+}

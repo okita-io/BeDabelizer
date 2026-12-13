@@ -1,6 +1,8 @@
 # Image restoration and upscaling (AI): plan
 
-Status: proposal for approval. Research only; no code, no model downloads into the app.
+Status: shared work, Real-CUGAN 2x/4x and Real-ESRGAN x4plus are built (PR `feat/restoration`). APISR and SwinIR/Swin2SR are not built. The owner's decisions override this plan where they differ, see "Owner decisions applied" in `TASKS.md` M14.
+
+Original status: proposal for approval. Research only; no code, no model downloads into the app.
 
 Owner request: add restoration / upscaling filters (APISR, Real-CUGAN, SwinIR, DAT, or a better-suited model) that run through the ONNX Runtime backend used by Select subject and Remove background, and that are added the same way BiRefNet and BEN3 were: a Settings download from Hugging Face with licence acceptance, a pinned revision and SHA-256, licence text in `engine/core/licenses/`, a Settings entry, and an alert on the operation until the model is installed.
 

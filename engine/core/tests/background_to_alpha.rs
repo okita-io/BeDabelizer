@@ -371,6 +371,7 @@ fn the_real_model_protects_a_white_spot() {
         ffmpeg: false,
         opencv: false,
         onnx: true,
+        onnx_restore: false,
     };
     let result = execute(
         &stack,

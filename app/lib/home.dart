@@ -71,6 +71,10 @@ class _HomePageState extends State<HomePage> {
   // scroll can never leave the picture off the window.
   final TransformationController _view = TransformationController();
   String? _previewLabel;
+
+  /// Set while the picture shown is a proxy and an AI restoration line is in the stack: the
+  /// proxy shows a plain resize and the real result comes when edits settle.
+  String? _restoreNote;
   String? _banner;
   String? _input;
   String? _openingPath;
@@ -632,9 +636,38 @@ class _HomePageState extends State<HomePage> {
   int? _peekWanted;
   Completer<void>? _peeking;
 
+  /// An enabled Restore / upscale line is in the stack.
+  bool get _hasRestorationLine => _lines.any(
+    (line) =>
+        line['enabled'] != false &&
+        _spec(line['fn'] as String? ?? '')?['backend'] == 'onnx_restore',
+  );
+
+  /// Says that the picture is a plain resize until the edits settle. The chip keeps its
+  /// room while hidden, so the header does not shift when the full render arrives.
+  Widget _restoreNoteChip() => Visibility(
+    visible: _restoreNote != null,
+    maintainSize: true,
+    maintainState: true,
+    maintainAnimation: true,
+    child: Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: Tooltip(
+        message: _restoreNote ?? '',
+        child: Chip(
+          key: _restoreNote != null ? const Key('restore-note') : null,
+          visualDensity: VisualDensity.compact,
+          avatar: const Icon(Icons.auto_fix_high, size: 16),
+          label: const Text('Plain resize until settled'),
+        ),
+      ),
+    ),
+  );
+
   /// Running the stack on a frame takes long when an enabled line uses the AI model
-  /// (backend ONNX, or Background to alpha with Protect subject). Such a stack waits for
-  /// [videoSettle] after the last frame change. Any other stack renders at once.
+  /// (backend ONNX or ONNX restoration, or Background to alpha with Protect subject).
+  /// Such a stack waits for [videoSettle] after the last frame change. Any other stack
+  /// renders at once.
   bool get _stackIsSlow {
     for (final line in _lines) {
       if (line['enabled'] == false) {
@@ -643,6 +676,7 @@ class _HomePageState extends State<HomePage> {
       final spec = _spec(line['fn'] as String? ?? '');
       final params = line['params'];
       if (spec?['backend'] == 'onnx' ||
+          spec?['backend'] == 'onnx_restore' ||
           (params is Map && params['protect_subject'] == true)) {
         return true;
       }
@@ -1150,6 +1184,7 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _preview = base64Decode(png);
       _previewIsInput = input;
+      _restoreNote = preview['restore_note'] as String?;
       _hasSelection = preview['selection'] == true;
       _marks = PreviewMarks.fromJson(preview['marks']);
       final shown = Size(
@@ -1924,7 +1959,10 @@ class _HomePageState extends State<HomePage> {
                   ),
                   Opacity(
                     opacity: dim,
-                    child: CategoryBadge(category: _category(fn)),
+                    child: CategoryBadge(
+                      category: _category(fn),
+                      operation: fn,
+                    ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -3100,6 +3138,7 @@ class _HomePageState extends State<HomePage> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               _alphaBackdropChip(),
+                              if (_hasRestorationLine) _restoreNoteChip(),
                               // Kept in the row (just hidden) so the toolbar does not shift as the
                               // selected line changes.
                               Visibility(
@@ -3658,7 +3697,10 @@ class _CatalogDialogState extends State<_CatalogDialog> {
     Widget tile(Map<String, dynamic> spec) => ListTile(
       dense: true,
       visualDensity: VisualDensity.compact,
-      leading: CategoryBadge(category: spec['category'] as String?),
+      leading: CategoryBadge(
+        category: spec['category'] as String?,
+        operation: spec['id'] as String?,
+      ),
       title: Text(
         spec['name'] as String? ?? '',
         style: const TextStyle(fontSize: 13),

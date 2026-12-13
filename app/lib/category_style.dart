@@ -58,14 +58,28 @@ const _styles = <String, CategoryStyle>{
 
 const _unknown = CategoryStyle(Icons.help_outline, Color(0xFF9CA3AF), 'Other');
 
+/// Operations that wear their own icon on the group's tinted square, so a line can be told
+/// from its neighbours in the same group.
+const _operationIcons = <String, IconData>{
+  'restore_upscale': Icons.auto_fix_high,
+};
+
 /// The style for an engine category name. An unknown name gets a neutral icon.
 CategoryStyle categoryStyle(String? category) => _styles[category] ?? _unknown;
 
 /// A small tinted square holding a category icon.
 class CategoryBadge extends StatelessWidget {
-  const CategoryBadge({required this.category, this.size = 22, super.key});
+  const CategoryBadge({
+    required this.category,
+    this.operation,
+    this.size = 22,
+    super.key,
+  });
 
   final String? category;
+
+  /// The operation id, when it has an icon of its own.
+  final String? operation;
   final double size;
 
   @override
@@ -81,7 +95,11 @@ class CategoryBadge extends StatelessWidget {
           color: style.color.withValues(alpha: 0.16),
           borderRadius: BorderRadius.circular(5),
         ),
-        child: Icon(style.icon, size: size * 0.64, color: style.color),
+        child: Icon(
+          _operationIcons[operation] ?? style.icon,
+          size: size * 0.64,
+          color: style.color,
+        ),
       ),
     );
   }

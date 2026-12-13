@@ -1,0 +1,24 @@
+MIT License
+
+Copyright (c) 2022 bilibili
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Source of this text: bilibili/ailab at commit 680c4a26444f0ff2c7c6bae3b0712f3b478c8184 (Real-CUGAN/LICENSE).
+The ONNX file is exported by BeDabelizer's tools/export_realcugan.py from two sources under this licence: bilibili's upcunet_v3.py at that commit, and the weights in bilibili's own GitHub release "Real-CUGAN" (updated_weights.zip, SHA-256 99a8ce2e4a6ce0548668879f148b3db3e143201d3df42c825a4143490396da53). The export adds an enhancement-strength input and 8-bit output; the weights are unchanged. The authors do not disclose the training data.
