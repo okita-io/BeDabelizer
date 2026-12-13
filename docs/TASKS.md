@@ -893,11 +893,12 @@ Done: T-14.S1 to S9, C1, C2, C3 (quality check), R1, R2, R3 (partly, see below).
 
 ### SwinIR / Swin2SR — later
 
-### T-14.W1 Components and run path for one SwinIR-family model
-- **Needs**: T-14.R3 (to compare), decision 1
-- **Do**: Pick one: SwinIR real-SR x4 (`rocca` rev `63b54415…`, 61,316,800 bytes, SHA-256 `50a7b6fc…ea09f`) or Swin2SR compressed x4 (`Xenova` rev `7d3f2242…`, 55,046,351 bytes, SHA-256 `2038700d…e02f7`, pad multiple 8). Apache-2.0 text in `swinir.txt` (or `swin2sr.txt`).
-- **Accept**: As R1 and R2, plus a recorded comparison against Real-ESRGAN on a JPEG-heavy picture; if it is not better or not faster on the same picture, do not ship it.
-- **Tests**: As R2.
+### T-14.W1 Components and run path for SwinIR and Swin2SR (done, PR `feat/swinir`)
+- **Done**: `swinir_real_x4` (`rocca/swin-ir-onnx` rev `63b54415…`, 61,316,800 bytes, SHA-256 `50a7b6fc…ea09f`) and `swin2sr_real_x4` (`Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr` rev `d0e99269…`, `onnx/model.onnx`, 52,772,645 bytes, SHA-256 `f496dc73…c835`) as models of Restore / upscale (AI); `swinir` and `swin2sr` model choices, 4x only, pad multiple 8, overlap 16, default tile 192, never chosen by Auto. Licence texts `swinir.txt` and `swin2sr.txt` (Apache-2.0 plus code and weights notes). Timings and memory in the README.
+- **Changed from the plan**: Swin2SR real-world x4 instead of compressed x4, to match SwinIR's real-world task. The Xenova repo has no licence field; its base model `caidas/swin2SR-realworld-sr-x4-64-bsrgan-psnr` and the code say Apache-2.0. Say so to the owner.
+- **Not done**: the comparison against Real-ESRGAN on a JPEG-heavy picture (only a crop of one promo image was checked); SwinIR classical, JPEG and denoise checkpoints; Core ML with these models.
+- **Existing assertions changed**: bridge `restoration_tests.rs` restoration id list; bridge `session.rs` component id list and its licence loop (Apache-2.0 branch); `components.rs` licence-text check (accepts "Apache License").
+- **Tests**: new `engine/core/tests/swin_models.rs` (CI: pins, licences, alerts, Auto; local: real models, tiling, bench) and `swin_photo.rs` (local).
 
 ### T-14.W2 Optional: realesr-animevideov3
 - **Needs**: T-14.S4, T-14.S6

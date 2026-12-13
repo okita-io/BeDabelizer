@@ -44,6 +44,8 @@ const BIREFNET_LICENSE: &str = include_str!("../licenses/birefnet.txt");
 const BEN3_LICENSE: &str = include_str!("../licenses/ben3.txt");
 const REALCUGAN_LICENSE: &str = include_str!("../licenses/realcugan.txt");
 const REALESRGAN_LICENSE: &str = include_str!("../licenses/realesrgan.txt");
+const SWINIR_LICENSE: &str = include_str!("../licenses/swinir.txt");
+const SWIN2SR_LICENSE: &str = include_str!("../licenses/swin2sr.txt");
 const FFMPEG_LICENSE: &str = include_str!("../licenses/ffmpeg-lgpl-2.1.txt");
 /// The pinned models, and the default the app starts from. The same file on the main
 /// branch is what "Check for models" reads.
@@ -211,6 +213,8 @@ pub enum Id {
     RealCugan2x,
     RealCugan4x,
     RealEsrganX4,
+    SwinIrRealX4,
+    Swin2SrRealX4,
     Ffmpeg,
 }
 
@@ -223,7 +227,7 @@ pub const SHOW_REALCUGAN: bool = false;
 pub const RESTORATION_GROUP: &str = "Image restoration";
 
 impl Id {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::OnnxRuntime,
         Self::BiRefNetLite,
         Self::BiRefNet,
@@ -231,6 +235,8 @@ impl Id {
         Self::RealCugan2x,
         Self::RealCugan4x,
         Self::RealEsrganX4,
+        Self::SwinIrRealX4,
+        Self::Swin2SrRealX4,
         Self::Ffmpeg,
     ];
 
@@ -244,6 +250,8 @@ impl Id {
             Self::RealCugan2x => "realcugan_2x",
             Self::RealCugan4x => "realcugan_4x",
             Self::RealEsrganX4 => "realesrgan_x4",
+            Self::SwinIrRealX4 => "swinir_real_x4",
+            Self::Swin2SrRealX4 => "swin2sr_real_x4",
             Self::Ffmpeg => "ffmpeg",
         }
     }
@@ -271,7 +279,11 @@ impl Id {
     pub fn is_restoration(self) -> bool {
         matches!(
             self,
-            Self::RealCugan2x | Self::RealCugan4x | Self::RealEsrganX4
+            Self::RealCugan2x
+                | Self::RealCugan4x
+                | Self::RealEsrganX4
+                | Self::SwinIrRealX4
+                | Self::Swin2SrRealX4
         )
     }
 
@@ -285,6 +297,8 @@ impl Id {
             Self::RealCugan2x => "realcugan-2x-conservative",
             Self::RealCugan4x => "realcugan-4x-conservative",
             Self::RealEsrganX4 => "realesrgan-x4plus",
+            Self::SwinIrRealX4 => "swinir-real-x4",
+            Self::Swin2SrRealX4 => "swin2sr-real-x4",
             Self::Ffmpeg => "ffmpeg",
         }
     }
@@ -434,6 +448,24 @@ impl Id {
                 "license": "BSD-3-Clause",
                 "license_text": REALESRGAN_LICENSE,
                 "license_url": "https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE",
+                "source": self.model().map(|model| model.url),
+            }),
+            Self::SwinIrRealX4 => json!({
+                "name": "SwinIR real-world x4",
+                "group": RESTORATION_GROUP,
+                "description": "Transformer restoration and 4x upscaling for photographs (SwinIR-M, trained on BSRGAN-style real-world damage). 61 MB. Slow on the CPU: a couple of minutes for a 1-megapixel picture. Pick it with the Model setting; Auto never uses it. The file is a third party's ONNX export of the authors' weights.",
+                "license": "Apache-2.0",
+                "license_text": SWINIR_LICENSE,
+                "license_url": "https://github.com/JingyunLiang/SwinIR/blob/main/LICENSE",
+                "source": self.model().map(|model| model.url),
+            }),
+            Self::Swin2SrRealX4 => json!({
+                "name": "Swin2SR real-world x4",
+                "group": RESTORATION_GROUP,
+                "description": "Transformer restoration and 4x upscaling for photographs (Swin2SR, trained on BSRGAN-style real-world damage, PSNR-oriented, so smooth rather than sharpened). 53 MB. Slow on the CPU. Pick it with the Model setting; Auto never uses it. The file is a Transformers.js conversion of the authors' weights.",
+                "license": "Apache-2.0",
+                "license_text": SWIN2SR_LICENSE,
+                "license_url": "https://github.com/mv-lab/swin2sr/blob/main/LICENSE",
                 "source": self.model().map(|model| model.url),
             }),
             Self::Ffmpeg => json!({
@@ -1502,7 +1534,8 @@ mod tests {
                 text.starts_with("MIT License")
                     || text.starts_with("BSD 3-Clause License")
                     || text.contains("GNU LESSER GENERAL PUBLIC LICENSE")
-                    || text.contains("DINOv3 License"),
+                    || text.contains("DINOv3 License")
+                    || text.contains("Apache License"),
                 "{id:?}"
             );
             assert_eq!(Id::parse(id.as_str()).unwrap(), id);

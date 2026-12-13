@@ -39,6 +39,18 @@
       "url": "https://huggingface.co/SceneWorks/real-esrgan-onnx/resolve/09f741bac80a246b407da3ee902bf5f3291b602f/real_esrgan_x4.onnx",
       "sha256": "5c586662929cbc686c1a5c38d9c060dbdb4ea5863a1f7672b8c0761e6b89c033",
       "size": 67051616
+    },
+    "swinir_real_x4": {
+      "version": "63b5441",
+      "url": "https://huggingface.co/rocca/swin-ir-onnx/resolve/63b544155ac155a196d4867324f851617d799103/003_realSR_BSRGAN_DFO_s64w8_SwinIR-M_x4_GAN.onnx",
+      "sha256": "50a7b6fcaad6c4f342c5e1d059916a3e5d48e89d1d311270a476a7ce6a2ea09f",
+      "size": 61316800
+    },
+    "swin2sr_real_x4": {
+      "version": "d0e9926",
+      "url": "https://huggingface.co/Xenova/swin2SR-realworld-sr-x4-64-bsrgan-psnr/resolve/d0e9926970c93e472ce2392373d72597fc849027/onnx/model.onnx",
+      "sha256": "f496dc73dcc01d778b1a12eb4c4038d6b27cd1c0b5bcd4258455ed6d7816c835",
+      "size": 52772645
     }
   },
   "onnxruntime": {
