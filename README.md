@@ -8,6 +8,24 @@ Licensed under the [MIT License](LICENSE).
 
 ![The BeDabelizer window. On the left, a stack of nine operations finds a kobold archer's background color from a point, selects that color, smooths and grows the selection, deletes it, fits the picture in 1024 pixels, sets a 1024 by 1024 canvas and saves. On the right, the preview shows the cut-out archer for image 1 of 108 in the folder. The input and output folders sit along the bottom.](docs/images/bedabelizer-window.png)
 
+## A look at it
+
+![Compare slider on a fire boar. The left half is the original on white, the right half has a soft black vignette. The stack on the left builds the vignette in eight steps.](docs/social/screenshots/02-compare-vignette-fireboar.png)
+
+The Compare slider shows any two points in the stack side by side. Here the original is on the left and the result of the last step on the right.
+
+![A goblin mage cut out from its background and shown on a checkerboard. The stack has three steps: Select subject (AI), Soften selection, Mask to alpha.](docs/social/screenshots/04-ai-cutout-lite-goblin-mage.png)
+
+Select subject (AI) finds the figure and the next two steps turn the rest transparent.
+
+![Compare slider on a small goblin picture. The left half is the original, blurry and blocky. The right half is the same picture upscaled four times by Real-ESRGAN, with clean edges.](docs/social/screenshots/05-restoration-before-after.png)
+
+Restore / upscale (AI) enlarges a small picture. Left is the original, right is the result.
+
+![A video frame in the preview with a vignette applied, and a slider below reading Frame 21 of 39.](docs/social/screenshots/07-video-frame-scrub.png)
+
+Open a video and drag the slider to pick a frame. The same stack works on it.
+
 ## What you do with it
 
 1. Open an image, or drag one onto the window. Drag a folder, or choose **Input folder**, to browse its images with the ← and → keys.
