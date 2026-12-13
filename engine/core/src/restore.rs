@@ -81,13 +81,18 @@ pub(crate) const MODELS: [Desc; 3] = [
     },
 ];
 
+/// The models the operation offers: Real-CUGAN only when `components::SHOW_REALCUGAN`.
+fn offered() -> Vec<Desc> {
+    MODELS.into_iter().filter(|m| m.id.listed()).collect()
+}
+
 const FAMILIES: [(&str, &str); 2] = [("realesrgan", "Real-ESRGAN"), ("realcugan", "Real-CUGAN")];
 
 /// The runtime and at least one restoration model are installed.
 #[must_use]
 pub fn ready() -> bool {
     components::installed(Id::OnnxRuntime).is_some()
-        && MODELS
+        && offered()
             .iter()
             .any(|model| components::installed(model.id).is_some())
 }
@@ -154,7 +159,7 @@ pub fn line_alert(params: &crate::params::Params) -> Option<(ErrorCode, String)>
             .to_owned()
     };
     let scale = text("scale", "2").parse().unwrap_or(2);
-    choose(&MODELS, &text("model", "auto"), scale, &|id| {
+    choose(&offered(), &text("model", "auto"), scale, &|id| {
         components::installed(id).is_some()
     })
     .err()
@@ -176,14 +181,22 @@ impl Operation for RestoreUpscale {
         )
         .geometry()
         .param(
-            Param::choices("model", &["auto", "realcugan", "realesrgan"], "auto")
-                .label("Model")
-                .help(
-                    "Auto uses Real-ESRGAN (photographs) when it is downloaded and does \
+            Param::choices(
+                "model",
+                if components::SHOW_REALCUGAN {
+                    &["auto", "realcugan", "realesrgan"][..]
+                } else {
+                    &["auto", "realesrgan"][..]
+                },
+                "auto",
+            )
+            .label("Model")
+            .help(
+                "Auto uses Real-ESRGAN (photographs) when it is downloaded and does \
                      the Scale, and Real-CUGAN (anime and line art) otherwise. Pick \
                      Real-CUGAN yourself for anime. Auto never uses a model with \
                      restricted licence terms.",
-                ),
+            ),
         )
         .param(
             Param::choices("scale", &["2", "4"], "2")
@@ -221,7 +234,7 @@ impl Operation for RestoreUpscale {
             return plain_resize(ctx.image, scale);
         }
         let choice = ctx.string("model")?;
-        let desc = *choose(&MODELS, &choice, scale, &|id| {
+        let desc = *choose(&offered(), &choice, scale, &|id| {
             components::installed(id).is_some()
         })
         .map_err(|(code, text)| EngineError::new(code, text))?;

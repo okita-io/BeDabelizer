@@ -19,7 +19,7 @@ fn settings_report_the_restoration_group_limits_and_check_state() {
         .filter(|c| c["group"] == "Image restoration")
         .map(|c| c["id"].as_str().unwrap())
         .collect();
-    assert_eq!(group, ["realcugan_2x", "realcugan_4x", "realesrgan_x4"]);
+    assert_eq!(group, ["realesrgan_x4"]); // Real-CUGAN is hidden (SHOW_REALCUGAN)
     assert!(status["available_memory_bytes"].as_u64().unwrap() > 0);
     let limits = status["restoration"]["limits"].as_array().unwrap();
     assert_eq!(limits.len(), 2);
@@ -55,7 +55,7 @@ fn the_proxy_note_appears_only_when_a_restoration_line_is_in_the_shown_stack() {
 #[test]
 fn an_update_without_an_installed_component_reports_an_error_and_downloads_nothing() {
     let reply: Value =
-        serde_json::from_str(&call(r#"{"op":"component_update","id":"realcugan_4x"}"#)).unwrap();
+        serde_json::from_str(&call(r#"{"op":"component_update","id":"realesrgan_x4"}"#)).unwrap();
     assert_eq!(reply["ok"], true);
     // The job runs on a thread; wait for it to end.
     for _ in 0..200 {
@@ -64,7 +64,7 @@ fn an_update_without_an_installed_component_reports_an_error_and_downloads_nothi
             .as_array()
             .unwrap()
             .iter()
-            .find(|c| c["id"] == "realcugan_4x")
+            .find(|c| c["id"] == "realesrgan_x4")
             .unwrap()
             .clone();
         if entry["progress"]["running"] == false {
