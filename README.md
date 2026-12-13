@@ -69,6 +69,7 @@ Compared with BiRefNet Lite on the same five 1024 × 1024 pictures (CPU, one ima
 
 Where BEN3 is worse or merely different: it covers 2 to 7 % less of the picture, because it turns glows (the lantern's halo) into semi-transparent pixels where Lite keeps them opaque, which may not be what you want for light effects. It also leaves a faint dotted fringe on the pale wing edges. It is a 432 MB download with extra licence terms, it needs slightly more memory in a batch, and it resizes the picture to 1024 × 1024 without keeping its shape, as its reference code does. Prama's published benchmark numbers belong to the commercial network, which is not included here, so none are claimed. This comparison covers five pictures and shows no more than that.
 
+<!-- Real-CUGAN is hidden while `SHOW_REALCUGAN` in engine/core/src/components.rs is false. Its docs are kept here and go back where they were when it is switched on.
 ## Example: upscaling anime art with Real-CUGAN
 
 `examples/realcugan-2x.bdstack` doubles a picture with Real-CUGAN 2x and saves it as PNG. It needs only ONNX Runtime and the Real-CUGAN 2x model (exported with `tools/export_realcugan.py` until the file is hosted, see the components table). Without them, `check` reports "Restore / upscale (AI) needs image restoration (download a model in Settings, Components)".
@@ -90,6 +91,10 @@ Measured on an Apple M4 (24 GB), CPU, ONNX Runtime 1.31.1, release build (the Re
 | 832 × 1216 | Real-ESRGAN x4plus | 3328 × 4864 | 81 s | 1.17 GB |
 
 Looking at the 4x results for a JPEG-compressed (quality 25) 208 × 304 copy of the figure, cropped to the face: Real-CUGAN removes the blocking and gives clean, smooth edges and flat colours; Real-ESRGAN gives sharper, more painted detail but also smudges around the eyes. A bicubic resize is blurry and blocky. This is one picture judged by eye; no photograph was tested because the repository has none, so Real-ESRGAN's main use is not checked here.
+
+| Real-CUGAN 2x | MIT | 5 MB (not downloadable yet) | Anime and line-art upscaler (conservative variant). Exported by [`tools/export_realcugan.py`](tools/export_realcugan.py) from bilibili's own MIT-licensed `upcunet_v3.py` (commit `680c4a2`) and the weights in bilibili's GitHub release `Real-CUGAN` (`updated_weights.zip`). The only ONNX conversion on Hugging Face (`Hoshino-Yumetsuki/Real-CUGAN-ONNX`) states no licence, so the app does not use it; the export gives identical outputs. The file is pinned by SHA-256 in `engine/core/models.json` but not hosted yet, so Settings shows it as not downloadable. To use it now, run the script and put the file at `<components>/realcugan-2x-conservative-b680c4a/model.onnx`. |
+| Real-CUGAN 4x | MIT | 6 MB (not downloadable yet) | The same at four times the size (`realcugan-4x-conservative-b680c4a`). |
+-->
 
 ## The stack
 
@@ -267,7 +272,7 @@ Operations run on one of six backends. The function picks its backend, not the u
 | ffmpeg | optional, when `ffmpeg` is on `PATH` | extra input and output formats, video stills, LUTs, some filters |
 | OpenCV | optional, when the engine is built with `--features opencv` | ORB keypoints, feature matching, cascade face detection, inpainting, CLAHE, GrabCut |
 | ONNX Runtime | optional, downloaded from Settings with a BiRefNet or BEN3 model | Select subject (AI), Remove background (AI) |
-| ONNX Runtime (restoration) | optional, downloaded from Settings with a Real-CUGAN or Real-ESRGAN model | Restore / upscale (AI). A mask model alone does not make it available. |
+| ONNX Runtime (restoration) | optional, downloaded from Settings with a Real-ESRGAN model | Restore / upscale (AI). A mask model alone does not make it available. |
 
 OpenCV is linked into the engine rather than called as a program, so it is chosen when the engine is built (see [Building with OpenCV](#building-with-opencv)). A build without it stays small and needs nothing extra; the Features group's native operations cover edges, thresholds, corners, lines, regions and template matching. The engine checks for the binaries once at startup. Operations whose backend is missing stay out of the `[+]` panel. A stack file that uses one shows that line with `⚠` ("needs ffmpeg") instead of failing to load. Nothing optional is ever required to open the app.
 
@@ -285,8 +290,6 @@ The same panel lists the optional components the app can download, each with its
 | BiRefNet Lite | MIT | 224 MB | Faster, lighter background-removal model. |
 | BiRefNet | MIT | 973 MB | The model the [Hugging Face demo](https://huggingface.co/spaces/hf-applications/background-removal) uses. |
 | BEN3 | MIT + Meta DINOv3 License | 432 MB | Prama's BEN3 mask generator (`ben3.onnx`, pinned revision `65375e5`), chosen with the Model setting; Auto never picks it. Only the open mask generator, not Prama's commercial refinement network. The weights contain Meta's DINOv3 encoder, so [Meta's DINOv3 License](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md) applies and is shown before the download: no military, weapons, nuclear or espionage use, no reverse engineering, the licence ends if you sue Meta over it, and anyone you pass the model to gets the same licence. The BEN3 repositories ship no LICENSE file, only the model card's statement "MIT, subject to applicable third-party licensing terms". |
-| Real-CUGAN 2x | MIT | 5 MB (not downloadable yet) | Anime and line-art upscaler (conservative variant). Exported by [`tools/export_realcugan.py`](tools/export_realcugan.py) from bilibili's own MIT-licensed `upcunet_v3.py` (commit `680c4a2`) and the weights in bilibili's GitHub release `Real-CUGAN` (`updated_weights.zip`). The only ONNX conversion on Hugging Face (`Hoshino-Yumetsuki/Real-CUGAN-ONNX`) states no licence, so the app does not use it; the export gives identical outputs. The file is pinned by SHA-256 in `engine/core/models.json` but not hosted yet, so Settings shows it as not downloadable. To use it now, run the script and put the file at `<components>/realcugan-2x-conservative-b680c4a/model.onnx`. |
-| Real-CUGAN 4x | MIT | 6 MB (not downloadable yet) | The same at four times the size (`realcugan-4x-conservative-b680c4a`). |
 | Real-ESRGAN x4plus | BSD-3-Clause | 67 MB | Photographs and general pictures at 4x. `SceneWorks/real-esrgan-onnx` at revision `09f741b`, an export of the official weights. Separate terms for the weights were not found and the training data was not checked. |
 
 Components are kept in `~/Library/Application Support/BeDabelizer/components` on macOS, `%LOCALAPPDATA%\BeDabelizer\components` on Windows and `~/.local/share/bedabelizer/components` on Linux, or in `BEDABELIZER_COMPONENTS` when it is set. Downloads use the system `curl`. They keep running when Settings is closed.
@@ -469,9 +472,9 @@ All operations here take an optional `Mask`.
 | Charcoal (ImageMagick) | | |
 | Wave and swirl (ImageMagick) | | |
 | Deband (ffmpeg) | | |
-| Restore / upscale (AI) | model (Auto, Real-CUGAN, Real-ESRGAN), scale (2, 4), strength, tile size | Needs ONNX Runtime and a restoration model (Settings, Components). Hidden until one is installed. |
+| Restore / upscale (AI) | model (Auto, Real-ESRGAN), scale (2, 4), strength, tile size | Needs ONNX Runtime and a restoration model (Settings, Components). Hidden until one is installed. |
 
-**Restore / upscale (AI)** makes the picture 2 or 4 times larger and cleans noise and compression, with Real-CUGAN (anime and line art, 2x and 4x) or Real-ESRGAN x4plus (photographs, 4x). Auto uses Real-ESRGAN at 4x when it is downloaded and Real-CUGAN otherwise, and never uses a model with restricted licence terms. Strength is Real-CUGAN's enhancement setting (1 is its default); Real-ESRGAN ignores it. The Real-CUGAN denoise variants are not offered: only the conservative files are pinned.
+**Restore / upscale (AI)** makes the picture 2 or 4 times larger and cleans noise and compression, with Real-ESRGAN x4plus (photographs, 4x). Real-CUGAN is switched off for now. Auto never uses a model with restricted licence terms. Strength is Real-CUGAN's enhancement setting (1 is its default); Real-ESRGAN ignores it. The Real-CUGAN denoise variants are not offered: only the conservative files are pinned.
 
 - *Tiles.* The picture is cut into tiles with 16 to 18 pixels of context on each side; only the centre of each tile's result is kept. With 128-pixel tiles, Real-CUGAN 2x differed from a single pass by a mean of 0.53 levels out of 255 on a 300 × 200 test picture (0.46 on the columns at the first tile boundary, so no visible seam), and Real-ESRGAN 4x by 0.22. The tiler does not feather-blend the overlap; if a model shows a seam the blend can be added.
 - *Size limit.* There is no fixed megapixel cap. Before any tile runs, the job is checked against the memory that is free at that moment: a result needs about 16 bytes per output pixel plus the model's working memory for one tile (about 2 KB per output pixel of the tile, from the measured peaks), and may use 70 % of the free memory. Auto picks the largest tile that fits a third of that. A job that does not fit is refused with a message that names the result size, the room there is and what to change. Settings shows the limit for 2x and 4x as it stands. The `BEDABELIZER_AVAILABLE_MEMORY` variable (bytes) overrides the reading.

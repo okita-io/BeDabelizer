@@ -121,10 +121,10 @@ fn a_failed_lookup_is_reported_and_downloads_nothing() {
 fn the_status_names_the_update_for_an_installed_component_only() {
     let _turn = turn();
     let dir = TestDir::new(temp("status"));
-    let folder = dir.0.join(Id::RealCugan2x.folder());
+    let folder = dir.0.join(Id::RealEsrganX4.folder());
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("model.onnx"), b"old").unwrap();
-    check_with(|| Ok(GOOD.to_owned()));
+    check_with(|| Ok(GOOD.replace("realcugan_2x", "realesrgan_x4")));
     let status = status_json(&|_| None);
     let entry = |id: &str| {
         status["components"]
@@ -135,9 +135,9 @@ fn the_status_names_the_update_for_an_installed_component_only() {
             .unwrap()
             .clone()
     };
-    assert_eq!(entry("realcugan_2x")["update"]["version"], "abc1234");
+    assert_eq!(entry("realesrgan_x4")["update"]["version"], "abc1234");
     assert!(
-        entry("realcugan_4x")["update"].is_null(),
+        entry("birefnet_lite")["update"].is_null(),
         "not installed, so no Update"
     );
     assert!(

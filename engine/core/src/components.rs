@@ -214,6 +214,11 @@ pub enum Id {
     Ffmpeg,
 }
 
+/// Real-CUGAN is switched off for now: its exported ONNX files are not hosted. While this is
+/// `false` it is left out of the Settings list and the restoration operation's model choice.
+/// Its code, `tools/export_realcugan.py` and its tests stay; set `true` to show it again.
+pub const SHOW_REALCUGAN: bool = false;
+
 /// The group of the restoration models in the Settings panel.
 pub const RESTORATION_GROUP: &str = "Image restoration";
 
@@ -253,6 +258,12 @@ impl Id {
                     format!("\"{text}\" is not a downloadable component"),
                 )
             })
+    }
+
+    /// Whether Settings lists this component (Real-CUGAN only when `SHOW_REALCUGAN`).
+    #[must_use]
+    pub fn listed(self) -> bool {
+        SHOW_REALCUGAN || !matches!(self, Self::RealCugan2x | Self::RealCugan4x)
     }
 
     /// Whether this is a restoration model (not the runtime, a mask model or ffmpeg).
@@ -664,6 +675,7 @@ pub fn status_json(progress: &dyn Fn(Id) -> Option<Value>) -> Value {
     let found = lock_found().clone();
     let components: Vec<Value> = Id::ALL
         .into_iter()
+        .filter(|id| id.listed())
         .map(|id| {
             let mut entry = id.describe();
             entry["id"] = json!(id.as_str());

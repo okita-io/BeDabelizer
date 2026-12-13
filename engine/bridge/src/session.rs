@@ -1959,8 +1959,6 @@ mod tests {
                 "birefnet_lite",
                 "birefnet",
                 "ben3",
-                "realcugan_2x",
-                "realcugan_4x",
                 "realesrgan_x4",
                 "ffmpeg"
             ]

@@ -86,6 +86,12 @@ fn the_restoration_models_are_components_with_pinned_sizes_and_licences() {
         ),
     ] {
         assert!(Id::ALL.contains(&Id::parse(id).unwrap()));
+        if id.starts_with("realcugan") && !components::SHOW_REALCUGAN {
+            // Hidden from Settings (SHOW_REALCUGAN); the pinned details are checked again
+            // when it is switched back on.
+            assert!(!Id::parse(id).unwrap().listed(), "{id}");
+            continue;
+        }
         let entry = entry(id);
         assert_eq!(entry["group"], "Image restoration", "{id}");
         assert_eq!(entry["download_bytes"], bytes, "{id}");

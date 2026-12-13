@@ -9,8 +9,17 @@ fn example() -> Stack {
     Stack::from_json(text).unwrap()
 }
 
+// Real-CUGAN is hidden (`SHOW_REALCUGAN`), so its model choice is not valid and the example
+// cannot check clean. These tests run again when it is switched back on.
+fn hidden() -> bool {
+    !bedabelizer_core::components::SHOW_REALCUGAN
+}
+
 #[test]
 fn the_example_has_no_alerts_when_the_backend_is_ready_and_the_model_is_listed() {
+    if hidden() {
+        return;
+    }
     // `Backends` is what the engine found; the model check also needs the component, so
     // test the backend half here and the model half in `restoration_models.rs`.
     let alerts = example().alerts(
@@ -26,6 +35,9 @@ fn the_example_has_no_alerts_when_the_backend_is_ready_and_the_model_is_listed()
 
 #[test]
 fn the_example_says_what_to_download_when_nothing_is_installed() {
+    if hidden() {
+        return;
+    }
     let alerts = example().alerts(&builtin_registry(), &Backends::native_only());
     assert_eq!(alerts.len(), 1, "{alerts:?}");
     assert!(

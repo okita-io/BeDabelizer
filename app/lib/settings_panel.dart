@@ -453,7 +453,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
         ? ''
         : '${(available / (1 << 30)).toStringAsFixed(1)} GB of memory is free right now';
     return 'Adds Restore / upscale (AI) to the Filters group, which makes a picture 2 or 4 times larger and cleans up noise and compression. It runs on this computer and needs ONNX Runtime and at least one model. '
-        'Auto uses Real-ESRGAN (photographs) at 4x when it is downloaded, and Real-CUGAN (anime and line art) otherwise; pick Real-CUGAN yourself for anime. Auto never uses a model with restricted licence terms. '
+        'Real-ESRGAN (photographs) does 4x. Auto never uses a model with restricted licence terms. '
         'Large pictures are slow and are cut into tiles. '
         'Size limit: the result has to fit in the memory that is free when the job runs, so there is no fixed megapixel cap. The limit comes from that memory, the scale and the tile size, and a bigger job is refused with a message that names the sizes. '
         '${memory.isEmpty ? '' : '$memory, which allows about ${limits.isEmpty ? 'a limited size' : limits} (at the largest tile that fits).'}';
