@@ -445,6 +445,8 @@ impl Stack {
     }
 
     pub fn from_json(text: &str) -> Result<Self> {
+        // Notepad and PowerShell 5.1 write a UTF-8 BOM; serde_json rejects it.
+        let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
         let file: StackFile = serde_json::from_str(text).map_err(|err| {
             EngineError::new(
                 ErrorCode::Usage,
@@ -855,6 +857,12 @@ mod tests {
         assert_eq!(again.to_json().unwrap(), stack.to_json().unwrap());
         assert!(Stack::from_json("{\"version\": 2, \"lines\": []}").is_err());
         assert!(Stack::from_json("{").is_err());
+    }
+
+    #[test]
+    fn from_json_accepts_a_utf8_bom() {
+        let text = "\u{feff}{\"version\": 1, \"lines\": []}";
+        assert!(Stack::from_json(text).is_ok());
     }
 
     #[test]
