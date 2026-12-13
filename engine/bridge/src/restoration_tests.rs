@@ -19,7 +19,10 @@ fn settings_report_the_restoration_group_limits_and_check_state() {
         .filter(|c| c["group"] == "Image restoration")
         .map(|c| c["id"].as_str().unwrap())
         .collect();
-    assert_eq!(group, ["realesrgan_x4"]); // Real-CUGAN is hidden (SHOW_REALCUGAN)
+    assert_eq!(
+        group,
+        ["realesrgan_x4", "swinir_real_x4", "swin2sr_real_x4"]
+    ); // Real-CUGAN is hidden (SHOW_REALCUGAN)
     assert!(status["available_memory_bytes"].as_u64().unwrap() > 0);
     let limits = status["restoration"]["limits"].as_array().unwrap();
     assert_eq!(limits.len(), 2);

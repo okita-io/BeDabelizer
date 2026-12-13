@@ -1,4 +1,4 @@
-//! Restore / upscale (AI): Real-CUGAN and Real-ESRGAN through ONNX Runtime.
+//! Restore / upscale (AI): Real-CUGAN, Real-ESRGAN, SwinIR and Swin2SR through ONNX Runtime.
 //!
 //! One operation, several downloadable models (see `components`). The picture is cut into
 //! tiles (`tiles`), each tile goes through the model on the shared runner (`ml`), and the
@@ -38,11 +38,12 @@ pub(crate) struct Desc {
     pub strength_input: bool,
     /// The graph returns 8-bit values, not floats in 0 to 1.
     pub output_u8: bool,
-    /// A model with licence terms that `auto` must not pick for the user.
+    /// A model `auto` must not pick: one the user chooses by name (licence terms, or a
+    /// slow transformer).
     pub restricted: bool,
 }
 
-pub(crate) const MODELS: [Desc; 3] = [
+pub(crate) const MODELS: [Desc; 5] = [
     Desc {
         id: Id::RealEsrganX4,
         family: "realesrgan",
@@ -79,6 +80,33 @@ pub(crate) const MODELS: [Desc; 3] = [
         output_u8: true,
         restricted: false,
     },
+    // The two transformers: window 8, so tiles are padded to a multiple of 8; both take and
+    // return floats in 0 to 1. 192 input pixels per tile is the measured default (see
+    // docs/restoration-plan.md, "SwinIR and Swin2SR measurements").
+    Desc {
+        id: Id::SwinIrRealX4,
+        family: "swinir",
+        name: "SwinIR real-world x4",
+        scale: 4,
+        overlap: 16,
+        tile: 192,
+        multiple: 8,
+        strength_input: false,
+        output_u8: false,
+        restricted: true,
+    },
+    Desc {
+        id: Id::Swin2SrRealX4,
+        family: "swin2sr",
+        name: "Swin2SR real-world x4",
+        scale: 4,
+        overlap: 16,
+        tile: 192,
+        multiple: 8,
+        strength_input: false,
+        output_u8: false,
+        restricted: true,
+    },
 ];
 
 /// The models the operation offers: Real-CUGAN only when `components::SHOW_REALCUGAN`.
@@ -86,7 +114,12 @@ fn offered() -> Vec<Desc> {
     MODELS.into_iter().filter(|m| m.id.listed()).collect()
 }
 
-const FAMILIES: [(&str, &str); 2] = [("realesrgan", "Real-ESRGAN"), ("realcugan", "Real-CUGAN")];
+const FAMILIES: [(&str, &str); 4] = [
+    ("realesrgan", "Real-ESRGAN"),
+    ("realcugan", "Real-CUGAN"),
+    ("swinir", "SwinIR"),
+    ("swin2sr", "Swin2SR"),
+];
 
 /// The runtime and at least one restoration model are installed.
 #[must_use]
@@ -184,9 +217,9 @@ impl Operation for RestoreUpscale {
             Param::choices(
                 "model",
                 if components::SHOW_REALCUGAN {
-                    &["auto", "realcugan", "realesrgan"][..]
+                    &["auto", "realcugan", "realesrgan", "swinir", "swin2sr"][..]
                 } else {
-                    &["auto", "realesrgan"][..]
+                    &["auto", "realesrgan", "swinir", "swin2sr"][..]
                 },
                 "auto",
             )
@@ -194,16 +227,17 @@ impl Operation for RestoreUpscale {
             .help(
                 "Auto uses Real-ESRGAN (photographs) when it is downloaded and does \
                      the Scale, and Real-CUGAN (anime and line art) otherwise. Pick \
-                     Real-CUGAN yourself for anime. Auto never uses a model with \
-                     restricted licence terms.",
+                     Real-CUGAN yourself for anime. SwinIR and Swin2SR are slow \
+                     transformer models for photographs (4x only); pick them yourself, \
+                     Auto never uses them or any model with restricted licence terms.",
             ),
         )
         .param(
             Param::choices("scale", &["2", "4"], "2")
                 .label("Scale")
                 .help(
-                    "How many times larger. Real-CUGAN does 2x and 4x; Real-ESRGAN x4plus \
-                 does 4x. For another size add a Resize line afterwards.",
+                    "How many times larger. Real-CUGAN does 2x and 4x; Real-ESRGAN x4plus, \
+                 SwinIR and Swin2SR do 4x. For another size add a Resize line afterwards.",
                 ),
         )
         .param(
@@ -213,11 +247,11 @@ impl Operation for RestoreUpscale {
                 .label("Strength")
                 .help(
                     "How strongly Real-CUGAN enhances (its alpha setting). 1 is its \
-                     default. Real-ESRGAN ignores it.",
+                     default. The other models ignore it.",
                 ),
         )
         .param(
-            Param::choices("tile", &["auto", "128", "256", "384", "512"], "auto")
+            Param::choices("tile", &["auto", "128", "192", "256", "384", "512"], "auto")
                 .label("Tile size")
                 .help(
                     "Pixels per tile, context included. Auto picks the largest that fits \

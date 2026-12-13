@@ -1,6 +1,6 @@
 # Image restoration and upscaling (AI): plan
 
-Status: shared work, Real-CUGAN 2x/4x and Real-ESRGAN x4plus are built (PR `feat/restoration`). APISR and SwinIR/Swin2SR are not built. The owner's decisions override this plan where they differ, see "Owner decisions applied" in `TASKS.md` M14.
+Status: shared work, Real-CUGAN 2x/4x and Real-ESRGAN x4plus are built (PR `feat/restoration`). SwinIR real-world x4 and Swin2SR real-world x4 are built (PR `feat/swinir`; measurements in the README). APISR is not built. The owner's decisions override this plan where they differ, see "Owner decisions applied" in `TASKS.md` M14.
 
 Original status: proposal for approval. Research only; no code, no model downloads into the app.
 

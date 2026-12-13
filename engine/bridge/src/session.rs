@@ -1960,6 +1960,8 @@ mod tests {
                 "birefnet",
                 "ben3",
                 "realesrgan_x4",
+                "swinir_real_x4",
+                "swin2sr_real_x4",
                 "ffmpeg"
             ]
         );
@@ -1973,6 +1975,9 @@ mod tests {
             } else if entry["id"] == "realesrgan_x4" {
                 assert_eq!(entry["license"], "BSD-3-Clause");
                 assert!(text.contains("Redistribution and use in source and binary forms"));
+            } else if entry["id"] == "swinir_real_x4" || entry["id"] == "swin2sr_real_x4" {
+                assert_eq!(entry["license"], "Apache-2.0");
+                assert!(text.contains("Apache License"));
             } else {
                 assert_eq!(entry["license"], "MIT");
                 assert!(text.contains("Permission is hereby granted"));
