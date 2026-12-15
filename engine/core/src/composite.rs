@@ -225,7 +225,8 @@ fn font_choice(ctx: &Ctx<'_>) -> (String, f64) {
                 .unwrap_or(32.0);
             (family, size)
         }
-        _ => ("bundled".to_owned(), 32.0),
+        // The declared default of the font parameter (see Param::font).
+        _ => ("sans-serif".to_owned(), 32.0),
     }
 }
 
@@ -241,6 +242,9 @@ fn find_font(family: &str) -> Option<PathBuf> {
     } else {
         return None;
     };
+    let windows_fonts = std::env::var_os("WINDIR")
+        .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
+        .join("Fonts");
     [
         "/System/Library/Fonts/Supplemental",
         "/Library/Fonts",
@@ -248,7 +252,9 @@ fn find_font(family: &str) -> Option<PathBuf> {
         "/usr/share/fonts/truetype/liberation",
     ]
     .into_iter()
-    .map(|dir| Path::new(dir).join(file))
+    .map(PathBuf::from)
+    .chain(std::iter::once(windows_fonts))
+    .map(|dir| dir.join(file))
     .find(|path| path.is_file())
     .or_else(|| {
         [
@@ -1196,5 +1202,20 @@ mod tests {
         })
         .unwrap();
         assert!(untouched.to_rgba8_vec().iter().all(|value| *value == 0));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_system_font_draws_the_default_font_text() {
+        let image = Image::from_rgba8(160, 64, vec![0; 160 * 64 * 4]).unwrap();
+        let drawn = run(image, |stack| {
+            let mut params = Params::new();
+            params.insert("text", json!("Hello"));
+            params.insert("anchor", json!("top_left"));
+            stack.insert_below("add_text", params);
+        })
+        .unwrap();
+        assert!(find_font("sans-serif").is_some());
+        assert!(drawn.to_rgba8_vec().iter().any(|value| *value != 0));
     }
 }
